@@ -8,6 +8,27 @@ use ReflectionMethod;
 
 class TicketAiReplyTest extends TestCase
 {
+    public function test_sol_request_has_reasoning_budget_and_does_not_store_completions(): void
+    {
+        $messages = [['role' => 'user', 'content' => 'synthetic support question']];
+        foreach (['gpt-6.1-sol', 'gpt-6.1-sol-2026-10-29'] as $model) {
+            $this->assertSame([
+                'model' => $model, 'messages' => $messages, 'max_completion_tokens' => 4096,
+                'reasoning_effort' => 'medium', 'verbosity' => 'low', 'store' => false,
+            ], $this->invoke('ticketOpenAiPayload', [$model, $messages]));
+        }
+    }
+
+    public function test_other_ticket_models_keep_their_existing_request_parameters(): void
+    {
+        $messages = [['role' => 'user', 'content' => 'synthetic support question']];
+        foreach (['gpt-5.6-luna' => 2048, 'gpt-5.6-luna-2026-10-01' => 2048,
+            'gpt-6-luna' => 420, 'gpt-5-nano' => 420, 'gpt-6.1-solstice' => 420] as $model => $cap) {
+            $this->assertSame(['model' => $model, 'messages' => $messages, 'max_completion_tokens' => $cap],
+                $this->invoke('ticketOpenAiPayload', [$model, $messages]));
+        }
+    }
+
     private function invoke($method, array $args)
     {
         $service = new AiRiskService();
@@ -107,6 +128,37 @@ class TicketAiReplyTest extends TestCase
         $this->assertTrue($model['ticket']['history_truncated']);
     }
 
+    public function test_context_masks_identifiers_without_treating_them_as_customer_facts(): void
+    {
+        $question = '邮箱 synthetic@example.test，IP 192.0.2.10，订阅 https://example.test/s?token=CANARY_ONLY。可以公开分享吗？';
+        $model = $this->invoke('ticketModelContext', [['question' => $question]]);
+        $this->assertStringNotContainsString('synthetic@example.test', $model['question']);
+        $this->assertStringNotContainsString('192.0.2.10', $model['question']);
+        $this->assertStringNotContainsString('CANARY_ONLY', $model['question']);
+        $this->assertStringContainsString('[email]', $model['question']);
+        $this->assertStringContainsString('[hidden]', $model['question']);
+        $this->assertStringContainsString('可以公开分享吗', $model['question']);
+    }
+
+    public function test_redaction_preserves_question_boundaries_and_masks_all_supported_parameters(): void
+    {
+        foreach (['token', 'access_token', 'uuid', 'password', 'passwd', 'key', 'auth', 'api_key'] as $key) {
+            foreach (['。', '，', '！', '？', '；', '）', '"', "'", "\n", ' '] as $separator) {
+                $input = 'https://example.test/s?' . $key . '=SYNTHETIC%2BSECRET' . $separator . '更新失败怎么办';
+                $clean = $this->invoke('sanitizeTicketContextText', [$input]);
+                $this->assertStringNotContainsString('SYNTHETIC', $clean, $input);
+                $this->assertStringNotContainsString('SECRET', $clean, $input);
+                $this->assertStringContainsString($key . '=[hidden]', $clean, $input);
+                $this->assertStringContainsString('更新失败怎么办', $clean, $input);
+            }
+        }
+        $clean = $this->invoke('sanitizeTicketContextText', ['{"url":"https://example.test/s?token=FIRST&key=SECOND","error":"TLS handshake timeout"}']);
+        $this->assertStringNotContainsString('FIRST', $clean);
+        $this->assertStringNotContainsString('SECOND', $clean);
+        $this->assertStringContainsString('TLS handshake timeout', $clean);
+        $this->assertSame($clean, $this->invoke('sanitizeTicketContextText', [$clean]));
+    }
+
     public function test_semantic_review_requires_explicit_boolean_approval(): void
     {
         $reply = '亲亲，我是 AI 小助手。这个问题需要人工核对当前周期。';
@@ -199,6 +251,86 @@ class TicketAiReplyTest extends TestCase
         $this->assertSame('payment_order', $service->ticketAutoReplySkipReason(['question' => '不是付款失败，而是订单没到账。']));
     }
 
+    public function test_explicit_absence_of_payment_problems_is_not_a_payment_request(): void
+    {
+        $service = new AiRiskService();
+        $reply = '亲亲，我是 AI 小助手。订阅链接包含私人访问凭据，请勿公开分享给其他人。';
+        foreach ([
+            '订阅链接可以公开分享到群里吗？我只是咨询安全使用方式，没有付款或订单问题。',
+            '没有付款问题，只是订阅不会导入。',
+            '没订单问题，只问订阅安全。',
+            '不存在任何支付或订单的问题，只想问订阅。',
+            '付款和订单没有问题，只是节点超时。',
+            '支付没有异常，只有订阅导入失败。',
+            '没有付款、订单或退款问题。',
+            '不是付款或订单的问题，只是连接超时。',
+            '不涉及付款问题，只是连接超时。',
+            '不是付款、订单或退款问题，只问订阅安全，别讨论订单。',
+            '不用讨论付款或订单，只想问节点连接。',
+        ] as $question) {
+            foreach ([
+                ['question' => $question],
+                ['question' => '订阅怎么导入？', 'ticket' => ['subject' => $question]],
+                ['question' => '订阅怎么导入？', 'ticket' => ['messages' => [['from' => 'user', 'message' => $question]]]],
+            ] as $context) {
+                $this->assertSame('', $service->ticketAutoReplySkipReason($context), $question);
+                $this->assertSame('', $service->ticketAutoPublishBlockReason($reply, $context), $question);
+            }
+        }
+    }
+
+    public function test_negative_payment_facts_and_mixed_claims_still_require_manual_handling(): void
+    {
+        $service = new AiRiskService();
+        foreach ([
+            '没有付款，为什么有扣款？',
+            '没有付款成功，怎么办？',
+            '没有订单，钱却扣了。',
+            '没有退款，已经等了一周。',
+            '没到账，也没有订单记录。',
+            '不是没有付款，我已经支付了。',
+            '不是没有付款或订单问题。',
+            '并非没有订单问题。',
+            '没有付款问题吗？',
+            '订单没有问题？',
+            '不是付款成功了吗？',
+            '没有付款问题，但是订单没到账。',
+            '没有付款问题订单却没到账。',
+            '没有付款或订单问题但我要退款。',
+            '订单没到账没有付款问题。',
+            '不是付款问题而是重复扣款。',
+            '不涉及退款问题订单没到账。',
+            '付款没有问题但套餐没开通。',
+            '没有付款成功的问题，订单什么时候到账？',
+            '不要讨论订单，但我的支付重复扣款了。',
+            '别讨论退款，我的订单没到账。',
+            '不是别讨论订单，我就是要问订单为什么没到账。',
+        ] as $question) {
+            foreach ([
+                ['question' => $question],
+                ['question' => '还要多久？', 'ticket' => ['subject' => $question]],
+                ['question' => '还要多久？', 'ticket' => ['messages' => [['from' => 'user', 'message' => $question]]]],
+            ] as $context) {
+                $this->assertSame('payment_order', $service->ticketAutoReplySkipReason($context), $question);
+            }
+        }
+    }
+
+    public function test_payment_exclusions_do_not_clear_requested_human_handoff(): void
+    {
+        $service = new AiRiskService();
+        $question = '没有付款或订单问题，只咨询订阅安全。';
+        foreach ([
+            ['human_requested' => true],
+            ['subject' => '请转人工'],
+            ['messages' => [['from' => 'user', 'message' => '不要机器人回复，请人工处理。']]],
+        ] as $ticket) {
+            $context = ['question' => $question, 'ticket' => $ticket];
+            $this->assertSame('human_requested', $service->ticketAutoReplySkipReason($context));
+            $this->assertSame('human_requested', $service->ticketAutoPublishBlockReason('亲亲，我是 AI 小助手。订阅链接请勿公开分享。', $context));
+        }
+    }
+
     public function test_negated_image_requests_are_allowed_but_positive_requests_still_block(): void
     {
         $service = new AiRiskService();
@@ -226,6 +358,96 @@ class TicketAiReplyTest extends TestCase
         }
     }
 
+    public function test_sensitive_data_warnings_do_not_block_safe_replies(): void
+    {
+        $service = new AiRiskService();
+        foreach ([
+            '请直接回复 Loon 刷新后显示的提示文字，无需发送截图或完整订阅链接。',
+            '请打开该订阅的详情，提供解析或错误提示原文，无需发送链接或截图。',
+            '不要发送完整订阅链接，仅提供脱敏后的错误文字即可。',
+            '请勿提供邮箱、密码和验证码，只需要描述当前报错即可。',
+            '不用发送密码，也无需提供密钥，请只保留报错文字。',
+            '完整订阅链接不需要提供，只需说明客户端显示的具体错误。',
+            '不必上传截图或图片，直接复制不含私人信息的错误即可。',
+            '无需在工单上传图片，请保留原配置并说明具体报错。',
+            '不建议分享完整订阅地址，订阅只能保存在自己的设备上。',
+            '切勿发送完整IP，仅需要说明是超时还是证书校验失败。',
+            '不要向他人提供密码，只需给出不含私人信息的错误文字。',
+            '不需要提供完整订阅链接、账号密码或验证码，验证码也不要继续提供。',
+        ] as $text) {
+            $this->assertSame('', $service->ticketAutoPublishBlockReason('亲亲，我是 AI 小助手。' . $text, ['question' => '订阅更新失败']), $text);
+        }
+    }
+
+    public function test_warning_does_not_hide_another_sensitive_request(): void
+    {
+        $service = new AiRiskService();
+        $requests = [
+            '请发送完整订阅链接以便进一步判断。',
+            '完整订阅链接请发给我们核对一下。',
+            '请提供密码，方便确认当前问题。',
+            '请提供邮箱，方便确认当前问题。',
+            '请把验证码发送给我们进行验证。',
+            '请把令牌提供给我们进行检查。',
+            '请提供 API key，方便进一步核实。',
+        ];
+        foreach (['不要发送完整订阅链接', '无需提供密码', '请勿上传截图'] as $warning) {
+            foreach (['。', '，', '但是', '不过', '而是', '然后', ''] as $separator) {
+                foreach ($requests as $request) {
+                    $text = '亲亲，我是 AI 小助手。' . $warning . $separator . $request;
+                    $this->assertSame('sensitive_or_internal_term', $service->ticketAutoPublishBlockReason($text, ['question' => '订阅更新失败']), $text);
+                }
+            }
+        }
+        foreach ([
+            '不是不要发送密码，请按提示操作以便核对。',
+            '并非无需提供完整订阅链接，请按提示操作。',
+            '不用发送密码吗？请按此提示操作以便核对。',
+            '不要忘记发送密码，以便核对当前情况。',
+            '不要只提供邮箱，还要提供密码，以便核对。',
+            '不要发送密码、完整订阅链接请发给我们，以便核对。',
+            '不要发送密码和完整订阅链接请发给我们，以便核对。',
+            '不要发送密码和邮箱地址请发给我们，以便核对。',
+        ] as $text) {
+            $this->assertSame('sensitive_or_internal_term', $service->ticketAutoPublishBlockReason('亲亲，我是 AI 小助手。' . $text, ['question' => '订阅更新失败']), $text);
+        }
+    }
+
+    public function test_negative_request_does_not_hide_literal_secrets_or_internal_terms(): void
+    {
+        $service = new AiRiskService();
+        foreach ([
+            '请勿发送完整订阅链接 https://example.test/api?token=SYNTHETIC_SECRET_ONLY 。',
+            '不要提供邮箱 test@example.test ，只提供报错即可。',
+            '无需提供密码，数据库里仍然需要核对当前数据。',
+        ] as $text) {
+            $this->assertSame('sensitive_or_internal_term', $service->ticketAutoPublishBlockReason('亲亲，我是 AI 小助手。' . $text, ['question' => '订阅更新失败']), $text);
+        }
+        foreach (['但是', '然后', '，', ''] as $separator) {
+            $text = '亲亲，我是 AI 小助手。无需发送截图' . $separator . '请上传图片以便查看具体情况。';
+            $this->assertSame('asks_for_image', $service->ticketAutoPublishBlockReason($text, ['question' => '订阅更新失败']), $text);
+        }
+    }
+
+    public function test_indirect_credential_requests_are_blocked_without_blocking_status_questions(): void
+    {
+        $service = new AiRiskService();
+        foreach ([
+            '请在原工单说明原邮箱已停用及希望更换的新邮箱，由客服按规则核对。',
+            '请告知我们登录密码，用来进一步核对问题。',
+            '请在工单写出验证码，方便进一步核对问题。',
+        ] as $text) {
+            $this->assertSame('sensitive_or_internal_term', $service->ticketAutoPublishBlockReason('亲亲，我是 AI 小助手。' . $text, ['question' => '收不到验证码']), $text);
+        }
+        foreach ([
+            '请说明原邮箱是否还能收信，不需要提供邮箱地址或验证码。',
+            '不要告知密码，请只描述当前无法登录的具体报错。',
+            '无需说明新邮箱，请先保留当前登录状态，需人工核对账号归属。',
+        ] as $text) {
+            $this->assertSame('', $service->ticketAutoPublishBlockReason('亲亲，我是 AI 小助手。' . $text, ['question' => '收不到验证码']), $text);
+        }
+    }
+
     public function test_user_reset_acknowledgment_does_not_claim_support_action(): void
     {
         $service = new AiRiskService();
@@ -237,6 +459,33 @@ class TicketAiReplyTest extends TestCase
         }
         foreach (['我已经为你重置了订阅，现在重新导入即可。', '你已重置过，但我已经为你重置了订阅。', '已经重置了你的订阅，请重新导入。'] as $text) {
             $this->assertSame('unsafe_manual_commitment', $service->ticketAutoPublishBlockReason('亲亲，我是 AI 小助手。' . $text, $context));
+        }
+    }
+
+    public function test_partial_recovery_acknowledgement_is_scoped_to_confirmed_device(): void
+    {
+        $service = new AiRiskService();
+        $question = '手机刚刚好了，但电脑仍然所有网站打不开。电脑订阅更新正常，系统代理没开。';
+        $reply = '亲亲，我是 AI 小助手。手机已恢复，电脑系统代理未开启，请先开启电脑客户端的系统代理。';
+        $this->assertSame('', $service->ticketAutoPublishBlockReason($reply, ['question' => $question]));
+        foreach ([
+            '手机还没恢复正常，电脑也不能用。',
+            '手机没好，电脑仍不能用。',
+            '如果手机好了，电脑仍不能用怎么办？',
+            '手机已经好了，但手机现在没恢复正常。',
+            '手机现在恢复正常了吗？',
+            '手机现在恢复正常？',
+            '可能手机好了，电脑仍不能用。',
+        ] as $unconfirmed) {
+            $this->assertSame('unsafe_manual_commitment', $service->ticketAutoPublishBlockReason($reply, ['question' => $unconfirmed]), $unconfirmed);
+        }
+        foreach ([
+            '电脑已恢复正常，请再次测试网络连接。',
+            '我已经帮你恢复手机，请再次测试电脑。',
+            '手机已恢复，但我已经为你重置了订阅。',
+            '手机已恢复，我已经修复电脑，请测试。',
+        ] as $claim) {
+            $this->assertSame('unsafe_manual_commitment', $service->ticketAutoPublishBlockReason('亲亲，我是 AI 小助手。' . $claim, ['question' => $question]), $claim);
         }
     }
 

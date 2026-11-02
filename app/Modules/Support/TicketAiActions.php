@@ -52,6 +52,8 @@ trait TicketAiActions
                         '先看当前阶段：安装应用、订阅下载、配置解析、节点连接、单个网站访问、套餐周期是不同问题。只处理当前问题，不因旧轮次问过图片或提过其他软件而跑题。',
                         '证书错误先结合上下文识别阶段：URL保存、Get订阅地址、导入或更新失败已说明订阅下载阶段，不再重复询问。先应用知识库中本站已确认且符合当前客户端和阶段的版本问题；没有适用的已知原因才排查对应端证书。订阅成功、连接才失败不能套订阅导入方案。',
                         '软件名称、设备系统、版本、错误原文和试过的步骤在上下文中已给出时必须直接利用；不要让用户重述。未给英文错误时不能假设弹窗含有x509后文，不把自己的解释当作用户已看到的原文。用户说已更新、已重导、换不了网络或换不了客户端时，不能重复要求同一步。',
+                        '精确配置修改必须有适用于当前客户端及版本的明确依据。只有错误文本时，不自行编造配置字段、端口范围分隔符、具体菜单或最低系统版本；不能把另一内核的格式套给当前客户端。无法确认兼容格式时说明需核对该版本的订阅适配，不让用户盲改端口。',
+                        '上下文中的[email]、[ip]、[hidden]是系统脱敏标记，不是原始内容，也不证明原始邮箱、密码或链接没有敏感信息。用户问是否能公开分享时，必须回答分享风险；即使用户称是测试字符串，也不能据脱敏标记断定原始凭据无效或无需处置。',
                         '只在缺信息且确实影响下一步判断时问一个问题。知道具体错误就先解释，不再索要相同原文；未提供客户端版本也不代表必须问，解释商店满额、地区限制、周期规则通常不需要版本。',
                         '分类只用于你自己判断，回复不要写“你这个阶段属于某类问题”。输出前核对：有没有把已知信息再次当问题问、把尚未发生的购买当已完成、把一个提问拆成多个字段、或建议用户正常重置日再点提前重置；有就删除或纠正。',
                         '知识库中本站已确认的旧版Clash Meta导入x509 unknown authority或Trust anchor问题是可用诊断依据，直接说明客户端版本过低并引导教程页新版，不用证书兼容问题代替原因，不让用户证明版本旧，也不改答关闭VPN重试或等待人工查证书。仅写Clash且场景符合时可建议教程页新版，不补全名称。必须读完整错误：x509只是前缀，certificate has expired/not yet valid是证书时间问题，certificate is valid for ... not ...是域名不匹配，都不能判版本过低。已按教程升级仍失败、其他客户端或节点连接错误也不套用。TLS握手超时、HTTP错误、地区不支持分别解释；allowInsecure移除不能用降级或关闭校验绕过。',
@@ -92,7 +94,12 @@ trait TicketAiActions
                 'content' => json_encode([
                     'evidence' => json_decode($messages[1]['content'], true),
                     'draft_to_review' => $draft,
-                    'local_check' => $this->ticketAutoPublishBlockReason($draft, $context)
+                    'local_check' => $this->ticketAutoPublishBlockReason($draft, $context),
+                    'review_requirements' => [
+                        '必须回答最新的核心问题，不能用无关建议替代。',
+                        '检查精确配置字段、端口范围格式、菜单和系统最低版本是否有当前客户端版本的依据；没有依据就删除具体改值建议，改为核对兼容配置，不借用其他内核格式。',
+                        '[email]、[ip]、[hidden]仅为系统脱敏标记，不能据此宣称原始内容是占位符、没有真实凭据或无需处理泄露。分享安全问题应明确不要公开真实订阅链接或凭据。',
+                    ]
                 ], JSON_UNESCAPED_UNICODE)
             ]
         ]);
@@ -143,7 +150,7 @@ trait TicketAiActions
         if ($this->ticketPaymentOrderQuestion($context)) {
             return 'payment_order';
         }
-        $claims = $this->ticketAffirmativeText($reply);
+        $claims = $this->ticketAcknowledgedDeviceRecovery($this->ticketAffirmativeText($reply), (string)($context['question'] ?? ''));
         $resetFacts = preg_replace('/(?:没有|没|并未|尚未|未|不曾|从未).{0,3}重置(?:过|了)?/u', '', (string)($context['question'] ?? ''));
         if (preg_match('/(?:已(?:经)?重置(?:过|了)?|重置过|重置了)/u', $resetFacts)) {
             $claims = preg_replace('/(^|[。！？，,；;\n])(?:你|您)已(?:经)?重置(?:过|了)?/u', '$1', $claims);
@@ -162,15 +169,19 @@ trait TicketAiActions
             && preg_match('/付款|支付|订单|充值|未到账|没到账|扣款|余额|退款/u', $reply)) {
             return 'unrelated_payment_topic';
         }
-        $asksForFullSubscription = preg_match('/(发来|发给|提供|发送|贴出|提交)[^。！？\n]{0,24}完整订阅链接|完整订阅链接[^。！？\n]{0,24}(发来|发给|提供|发送|贴出|提交)/u', $reply)
-            && !preg_match('/不要[^。！？\n]{0,24}(发来|发给|提供|发送|贴出|提交)[^。！？\n]{0,24}完整订阅链接|不要[^。！？\n]{0,24}完整订阅链接[^。！？\n]{0,24}(发来|发给|提供|发送|贴出|提交)/u', $reply);
-        if (preg_match('/数据库|规则名|后台服务器|完整\s*IP/u', $reply)
+        $requestText = $this->ticketSensitiveRequestText($reply);
+        $requestVerb = '(?:发来|发给|提供|发送|贴出|提交|分享|上传)';
+        $sensitiveObject = '(?:邮箱|密码|密钥|验证码|令牌|token|api[ _-]?key|完整订阅(?:链接|地址)?|完整\s*IP)';
+        $asksForSensitiveData = preg_match('~' . $requestVerb . '[^。！？，,、；;\n]{0,24}' . $sensitiveObject
+            . '|' . $sensitiveObject . '[^。！？，,、；;\n]{0,24}' . $requestVerb . '~iu', $requestText);
+        $asksForCredentialValue = preg_match('/(?:说明|告知|告诉|写出|填写|留下)[^。！？，,、；;\n]{0,24}(?:新邮箱|邮箱地址|邮箱账号|密码|密钥|验证码|令牌|完整订阅(?:链接|地址)?)/u', $requestText);
+        if (preg_match('/数据库|规则名|后台服务器/u', $reply)
             || preg_match('/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}|[?&](token|key|auth|password)=[^\s&]+/iu', $reply)
-            || preg_match('/(?:发来|发给|提供|发送|贴出|提交)[^。！？，,、；;\n]{0,24}(?:邮箱|密码|密钥)/u', $reply)
-            || $asksForFullSubscription) {
+            || preg_match('/完整\s*IP/u', $requestText)
+            || $asksForSensitiveData || $asksForCredentialValue) {
             return 'sensitive_or_internal_term';
         }
-        if (preg_match('/(?:请|麻烦|提供|发送|上传|发一下)[^。！？\n]{0,24}(?:截图|图片)|(?:截图|图片)[^。！？\n]{0,12}(?:发来|发给|上传)|(?:去|到)[^。！？\n]{0,12}(?:群里|售后群)[^。！？\n]{0,12}发图/u', $this->ticketAffirmativeText($reply))) {
+        if (preg_match('/(?:请|麻烦|提供|发送|上传|发一下)[^。！？\n]{0,24}(?:截图|图片)|(?:截图|图片)[^。！？\n]{0,12}(?:发来|发给|上传)|(?:去|到)[^。！？\n]{0,12}(?:群里|售后群)[^。！？\n]{0,12}发图/u', $requestText)) {
             return 'asks_for_image';
         }
         if (mb_strlen($reply) > 500) {
@@ -188,6 +199,21 @@ trait TicketAiActions
         return '';
     }
 
+    private function ticketSensitiveRequestText(string $text): string
+    {
+        $verb = '(?:发来|发给|发送|提供|贴出|提交|上传|分享|说明|告知|告诉|写出|填写|留下)';
+        $object = '(?:(?:完整的?|全部的?|你的|您的|个人|账户|账号|登录|明文|原始|新)\s*)*'
+            . '(?:订阅(?:链接|地址|URL)|链接|地址|邮箱(?:地址)?|密码|密钥|验证码|令牌|token|api[ _-]?key|IP(?:地址)?|截图|图片)';
+        $object = '(?>' . $object . ')(?!\s*(?:请|麻烦|再|需要|必须|应当|要|也要|还是|仍需)*' . $verb . ')';
+        $objects = $object . '(?:\s*(?:、|或|和|及|以及|或者)\s*' . $object . ')*';
+        $negative = '(?<!不)(?<!没)(?<!不是)(?<!并非)(?:请)?(?:不要|请勿|切勿|无需|不用|不需要|不必|禁止|不能|不应|不建议|不可以|避免)'
+            . '(?:再|重复|额外|继续|公开|随意)?';
+        $location = '(?:(?:向|给|在|到)(?:我们|我|客服|工单|售后群|群里|任何人|他人|别人|陌生人|其他人)(?:中|里)?)?';
+        // Remove only explicit negative requests, never the rest of their sentence or raw secret values.
+        return preg_replace('~(?:' . $negative . $location . $verb . '\s*' . $objects
+            . '|' . $objects . '(?:也|都|均)?' . $negative . $location . $verb . ')(?![^。！？?；;\n]*[？?])~iu', '', $text);
+    }
+
     private function ticketAffirmativeText($text)
     {
         $text = preg_replace('/但是|不过|而是/u', '，', (string)$text);
@@ -196,10 +222,30 @@ trait TicketAiActions
 
     private function ticketUserConfirmedRecovery($question)
     {
-        if (preg_match('/(?:没|未|不|尚未|还没).{0,4}(?:好|恢复|解决|能用|正常)/u', $question)) {
+        if (preg_match('/(?:没|未|不|尚未|还没).{0,4}(?:好|恢复|解决|能用|正常)|(?:如果|假如|假设|要是|是否|可能|也许).{0,12}(?:好|恢复|正常)|(?:好了|恢复正常|能用了|可以用了|现在正常)(?:了)?[吗么？?]/u', $question)) {
             return false;
         }
         return (bool)preg_match('/(?:已经好了|恢复正常|问题解决了|可以用了|能用了|现在正常|好了[，,。！!\s]*(?:谢谢|感谢))/u', $question);
+    }
+
+    private function ticketAcknowledgedDeviceRecovery(string $claims, string $question): string
+    {
+        $clauses = preg_split('/(?<=[。！？，,!?；;\r\n])|但是|不过|而是/u', $question);
+        foreach (['手机', '电脑', '平板'] as $device) {
+            $recovered = false;
+            foreach ($clauses as $clause) {
+                if (!str_contains($clause, $device)) {
+                    continue;
+                }
+                // A later contradictory or hypothetical statement must not confirm recovery.
+                $recovered = preg_match('/' . $device . '.{0,8}(?:好了|恢复正常|能用了|可以用了|正常了)/u', $clause)
+                    && !preg_match('/(?:没|未|不).{0,6}(?:好|恢复|能用|正常)|如果|假如|假设|要是|是否|可能|也许|据说|了吗|了么|[？?]/u', $clause);
+            }
+            if ($recovered) {
+                $claims = preg_replace('/(^|[。！？，,；;\n])(?:你|您|你的|您的)?' . $device . '已(?:经)?恢复(?:正常)?(?=[，,。！!；;\s]|$|就好|了)/u', '$1', $claims);
+            }
+        }
+        return $claims;
     }
 
     private function ticketModelContext(array $context)
@@ -553,7 +599,7 @@ trait TicketAiActions
         $text = (string)$text;
         $text = preg_replace('/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/iu', '[email]', $text);
         $text = preg_replace('/\b(?:\d{1,3}\.){3}\d{1,3}\b/u', '[ip]', $text);
-        $text = preg_replace('/([?&](token|access_token|uuid|password|passwd|key)=)[^&\s]+/iu', '$1[hidden]', $text);
+        $text = preg_replace('~([?&](token|access_token|uuid|password|passwd|key|auth|api_key)=)[^&\s<>"\'`。，！？；：、（）【】「」《》“”‘’\[\]{}()]+~iu', '$1[hidden]', $text);
         $text = preg_replace('/\b[A-Fa-f0-9]{24,}\b/u', '[hidden]', $text);
         return trim($text);
     }
@@ -597,26 +643,24 @@ trait TicketAiActions
     private function ticketPaymentOrderQuestion(array $context)
     {
         $money = '付款|支付|订单|充值|扣款|套餐没开通|未到账|没到账|未到帐|没到帐|余额|退款|退费|退钱|退订|提现|取款|佣金提取|充了.{0,12}(?:元|块|钱)';
+        $topics = '(?:' . $money . ')(?:[ \t]*(?:或(?:者)?|和|与|及|、|/)[ \t]*(?:' . $money . '))*';
+        $excludedPhrase = '~(?<!不是)(?<!并非)(?<!不)(?>'
+            . '(?:不是|并非|不涉及|不咨询|不问|(?:别|不要|不用|不必|无需)(?:讨论|谈论|询问))(?:在问|关于|因为)?' . $topics . '(?:的)?(?:问题|故障|异常|失败)?'
+            . '|(?:没有|没|不存在)(?:任何)?' . $topics . '(?:方面)?(?:的)?(?:问题|故障|异常)'
+            . '|' . $topics . '(?:方面)?(?:都|均)?(?:没有|没|不存在)(?:任何)?(?:问题|故障|异常)'
+            . ')(?![吗么吧？?]|成功|了)~u';
         $latest = trim((string)($context['question'] ?? ''));
-        $clauses = preg_split('/[。！？，,；;\n]+|但是|不过|而是/u', $latest);
-        $explicitlyExcluded = false;
-        $remaining = [];
-        foreach ($clauses as $clause) {
-            if (preg_match('/(?:不是|并非|不涉及|不咨询|不问)(?:在问|关于|因为)?(?:' . $money . ')/u', $clause)) {
-                $explicitlyExcluded = true;
-            } else {
-                $remaining[] = $clause;
-            }
-        }
-        if (preg_match('/' . $money . '/u', implode("\n", $remaining))) {
+        // Strip only the negated phrase, not other payment claims in the same sentence.
+        $remaining = preg_replace($excludedPhrase, '', $latest, -1, $excludedCount);
+        if (preg_match('/' . $money . '/u', $remaining)) {
             return true;
         }
-        if ($explicitlyExcluded) {
+        if ($excludedCount > 0) {
             return false;
         }
         // A long follow-up is still part of its payment ticket, not a new topic by length.
         $text = (string)($context['ticket']['subject'] ?? '') . "\n" . $this->ticketRoleText($context, 'user');
-        $text = preg_replace('/(?:不是|并非|不涉及|不咨询|不问)(?:在问|关于|因为)?(?:' . $money . ')[^。！？，,；;\n]*/u', '', $text);
+        $text = preg_replace($excludedPhrase, '', $text);
         return (bool)preg_match('/' . $money . '/u', $text);
     }
 
@@ -941,12 +985,8 @@ trait TicketAiActions
                 throw new RuntimeException('ticket OpenAI API key is empty');
             }
 
-            $maxCompletionTokens = preg_match('/^gpt-5\.6-luna(?:-|$)/i', $model) ? 2048 : 420;
-            $json = [
-                'model' => $model,
-                'messages' => $messages,
-                'max_completion_tokens' => $maxCompletionTokens
-            ];
+            $json = $this->ticketOpenAiPayload($model, $messages);
+            $maxCompletionTokens = $json['max_completion_tokens'];
 
             $response = $client->post($baseUrl . '/chat/completions', [
                 'headers' => [
@@ -958,7 +998,7 @@ trait TicketAiActions
 
             $body = (string)$response->getBody();
             $data = json_decode($body, true);
-            if ($response->getStatusCode() >= 400 && $this->shouldRetryWithLegacyMaxTokens($data)) {
+            if ($response->getStatusCode() >= 400 && !isset($json['reasoning_effort']) && $this->shouldRetryWithLegacyMaxTokens($data)) {
                 unset($json['max_completion_tokens']);
                 $json['max_tokens'] = $maxCompletionTokens;
                 $response = $client->post($baseUrl . '/chat/completions', [
@@ -1017,6 +1057,23 @@ trait TicketAiActions
         }
 
         return $content;
+    }
+
+    private function ticketOpenAiPayload(string $model, array $messages): array
+    {
+        $payload = [
+            'model' => $model,
+            'messages' => $messages,
+            'max_completion_tokens' => preg_match('/^gpt-5\.6-luna(?:-|$)/i', $model) ? 2048 : 420,
+        ];
+        if (preg_match('/^gpt-6\.1-sol(?:-|$)/i', $model)) {
+            // Completion budget includes reasoning as well as the customer-facing answer.
+            $payload['max_completion_tokens'] = 4096;
+            $payload['reasoning_effort'] = 'medium';
+            $payload['verbosity'] = 'low';
+            $payload['store'] = false;
+        }
+        return $payload;
     }
 
     private function ticketModelUsesOpenAi($baseUrl, $model, array $config)
