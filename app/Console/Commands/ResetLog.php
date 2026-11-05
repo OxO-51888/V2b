@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use App\Services\TrafficBuffer;
 use App\Modules\System\MailLogRetention;
+use App\Modules\Support\TicketRetention;
 
 class ResetLog extends Command
 {
@@ -60,6 +61,8 @@ class ResetLog extends Command
         if (isset($pending['id'])) $receipts->where('id', '!=', 'traffic:' . $pending['id']);
         $this->prune($receipts);
         (new MailLogRetention())->prune();
+        $result = (new TicketRetention())->prune();
+        if ($result['imageErrors'] || $result['orphanErrors']) $this->warn('Ticket image cleanup requires retry.');
     }
 
     private function prune($query): void

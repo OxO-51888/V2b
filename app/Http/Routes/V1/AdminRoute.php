@@ -121,7 +121,6 @@ class AdminRoute
             $router->post('/user/update', 'V1\\Admin\\UserController@update');
             $router->get ('/user/getUserInfoById', 'V1\\Admin\\UserController@getUserInfoById');
             $router->post('/user/generate', 'V1\\Admin\\UserController@generate');
-            $router->post('/user/dumpCSV', 'V1\\Admin\\UserController@dumpCSV');
             $router->post('/user/sendMail', 'V1\\Admin\\UserController@sendMail');
             $router->post('/user/ban', 'V1\\Admin\\UserController@ban');
             $router->post('/user/resetSecret', 'V1\\Admin\\UserController@resetSecret');
@@ -149,6 +148,10 @@ class AdminRoute
             // Ticket
             $router->get ('/ticket/fetch', 'V1\\Admin\\TicketController@fetch');
             $router->post('/ticket/reply', 'V1\\Admin\\TicketController@reply');
+            $router->get('/ticket/conversation', 'V1\\Admin\\TicketMessageController@conversation');
+            $router->post('/ticket/message/edit', 'V1\\Admin\\TicketMessageController@edit');
+            $router->post('/ticket/message/delete', 'V1\\Admin\\TicketMessageController@remove');
+            $router->get('/ticket/message/image', 'V1\\Admin\\TicketMessageController@image');
             $router->post('/ticket/ai/draft', 'V1\\Admin\\TicketController@aiDraft');
             $router->post('/ticket/close', 'V1\\Admin\\TicketController@close');
             // Coupon

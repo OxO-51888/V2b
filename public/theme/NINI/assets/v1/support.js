@@ -331,18 +331,10 @@
   }
   function ticketDetail(ticket) {
     if (!ticket) return N.empty('选择一条工单查看对话，或新建工单');
-    const messages = list(ticket.message);
     const closed = Number(ticket.status) === 1;
-    const waiting = messages.length && N.on(messages[messages.length - 1].is_me);
     const status = ticketStatus(ticket);
     const header = '<div class="card-head ticket-detail-heading"><div class="row between wrap"><div class="row wrap"><h2>' + N.e(ticket.subject) + '</h2>' + N.badge(status[1], status[2]) + '</div>' + (!closed ? N.button(N.icon('close') + ' 关闭工单', 'ticket-close', 'data-id="' + N.e(ticket.id) + '"', 'secondary') : '') + '</div><p class="ticket-meta">' + N.icon('calendar') + ' #' + N.e(ticket.id) + (ticket.created_at ? '<span>│</span>' + N.icon('clock') + ' 创建时间 ' + N.date(ticket.created_at, true) : '') + '</p></div>';
-    const conversation = '<div class="chat-messages support-ticket-messages" aria-label="工单消息">' + (messages.length ? messages.map(function (message) {
-      const mine = N.on(message.is_me);
-      const avatar = mine ? decor('ticket', 887, 444, 75, 74, 'ticket-avatar-art') : decor('ticket', 887, 565, 77, 74, 'ticket-avatar-art');
-      return '<div class="ticket-message' + (mine ? ' me' : '') + '"><span class="ticket-avatar" aria-hidden="true">' + avatar + '</span><div class="ticket-message-content"><div class="row wrap small"><strong>' + (mine ? '我' : '客服') + '</strong><time class="muted">' + N.date(message.created_at, true) + '</time></div><div class="bubble ticket-message-text">' + N.e(message.message) + '<span class="ticket-message-heart" aria-hidden="true">' + heart() + '</span></div></div></div>';
-    }).join('') : N.empty('暂无消息')) + '</div>';
-    const composer = '<form data-form="ticket-reply" class="ticket-composer"><input type="hidden" name="id" value="' + N.e(ticket.id) + '"><label class="sr-only" for="ticket-reply-message">回复内容</label><textarea id="ticket-reply-message" class="input" name="message" placeholder="' + (closed ? '此工单已关闭。' : waiting ? '消息已提交，请等待客服回复。' : '输入回复内容…') + '" rows="3" required' + (closed || waiting ? ' disabled' : '') + '></textarea><div class="row between">' + (waiting && !closed ? refreshButton() : '<span></span>') + '<button type="submit" class="primary"' + (closed || waiting ? ' disabled' : '') + '><svg class="icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21 2 2 10l7 3 3 8 9-19ZM9 13 21 2 13 16l-1 5Z"/></svg> 提交回复</button></div></form>';
-    return header + conversation + '<div class="card-body">' + composer + '</div>';
+    return header + '<iframe class="ticket-conversation-frame" title="工单对话" data-ticket-id="' + N.e(ticket.id) + '" src="/tickets/index.html?v=20261104-3&amp;scope=user&amp;theme=nini&amp;id=' + encodeURIComponent(ticket.id) + '" style="display:block;width:100%;height:640px;max-height:80dvh;min-height:420px;border:0" referrerpolicy="same-origin"></iframe>';
   }
   N.pages.ticket = {
     prefetch: function () { return N.api.get('/user/ticket/fetch'); },
@@ -385,17 +377,9 @@
     replaceRegion(view, '.ticket-list-body');
     replaceRegion(view, '.ticket-pagination');
     if (previous.value !== JSON.stringify(data.ticket || null)) {
-      const editor = view.current.querySelector('[data-form="ticket-reply"] textarea');
       const sameTicket = previous.id === (data.ticket ? String(data.ticket.id) : '');
-      const draft = editor && sameTicket ? { value: editor.value, start: editor.selectionStart, end: editor.selectionEnd, focused: editor === document.activeElement, scroll: editor.scrollTop } : null;
-      replaceRegion(view, '.ticket-detail');
-      const nextEditor = view.current.querySelector('[data-form="ticket-reply"] textarea');
-      if (draft && nextEditor && !nextEditor.disabled) {
-        nextEditor.value = draft.value;
-        nextEditor.setSelectionRange(draft.start, draft.end);
-        nextEditor.scrollTop = draft.scroll;
-        if (draft.focused) nextEditor.focus({ preventScroll: true });
-      }
+      if (sameTicket) replaceRegion(view, '.ticket-detail-heading');
+      else replaceRegion(view, '.ticket-detail');
     }
     renderedDetails.ticket = detailSnapshot('ticket', data);
     return true;
@@ -417,16 +401,11 @@
     ui.ticket.filter = 'all'; ui.ticket.page = 1;
     if (N.route().id) { await N.refreshCore(); N.go('ticket'); } else await N.refresh();
   };
-  N.forms['ticket-reply'] = async function (form, values) {
-    const message = String(values.message || '').trim();
-    if (!message) throw new Error('请填写回复内容');
-    await N.api.post('/user/ticket/reply', { id: values.id, message: message });
-    // Successful replies are no longer an unsent draft during the data refresh.
-    const editor = form.querySelector('textarea[name="message"]');
-    if (editor) editor.value = '';
-    N.toast('回复已提交');
-    await N.refresh();
-  };
+  window.addEventListener('message', function (event) {
+    const frame = document.querySelector('.ticket-conversation-frame');
+    if (event.origin !== location.origin || !frame || event.source !== frame.contentWindow) return;
+    if (event.data?.type === 'ticket-conversation-updated' && String(event.data.id) === frame.dataset.ticketId) N.refresh();
+  });
   N.actions['ticket-close'] = function (element) {
     const id = element.dataset.id;
     N.confirm('关闭工单', '关闭后将不能继续回复这条工单。确认问题已处理完成？', async function () {

@@ -10,6 +10,9 @@
         };
         $metaTitle = $metaPlainText($title);
         $metaDescription = $metaTitle . '提供快速、稳定的网络加速服务，支持手机、电脑等多种设备，满足日常浏览、影音娱乐和跨境办公需求。先试用，再选购适合自己的套餐，轻松连接更大的世界。';
+        if (!empty($theme_config['landing_description'])) {
+            $metaDescription = $metaPlainText($metaTitle . '。' . ($theme_config['landing_kicker'] ?? '') . '。' . $theme_config['landing_description']);
+        }
         $metaUrlParts = parse_url((string) config('v2board.app_url', ''));
         if (!is_array($metaUrlParts) || empty($metaUrlParts['host']) || !in_array(strtolower($metaUrlParts['scheme'] ?? ''), ['http', 'https'], true)) {
             $metaUrlParts = parse_url(url('/'));
@@ -74,7 +77,7 @@
     <script src="/theme/{{$theme}}/assets/vendor/purify.min.js?v=3.2.6"></script>
     <script src="/theme/{{$theme}}/assets/vendor/marked.umd.js?v=15.0.12"></script>
     <script src="/theme/{{$theme}}/assets/vendor/qrcode.min.js?v=1.0.0"></script>
-    <script src="/theme/{{$theme}}/assets/v1/core.js?v={{$version}}-nini-1.2.0-4e2cdf211871"></script>
+    <script src="/theme/{{$theme}}/assets/v1/core.js?v={{$version}}-nini-1.2.0-{{filemtime(public_path('theme/'.$theme.'/assets/v1/core.js'))}}"></script>
     <script src="/theme/{{$theme}}/assets/v1/commerce.js?v={{$version}}-nini-1.2.0-2927dbff98a5"></script>
     <script src="/theme/{{$theme}}/assets/v1/support.js?v={{$version}}-nini-1.2.0-{{filemtime(public_path('theme/'.$theme.'/assets/v1/support.js'))}}"></script>
     <script src="/theme/{{$theme}}/assets/v1/reference-lettering.js?v={{$version}}-nini-1.2.0-c7923f48a634"></script>

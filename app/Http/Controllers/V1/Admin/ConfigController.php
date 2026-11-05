@@ -98,6 +98,7 @@ class ConfigController extends Controller
                 'force_https' => (int)config('v2board.force_https', 0),
                 'stop_register' => (int)config('v2board.stop_register', 0),
                 'app_name' => config('v2board.app_name', 'V2Board'),
+                'admin_app_name' => config('v2board.admin_app_name', ''),
                 'app_description' => config('v2board.app_description', 'V2Board is best!'),
                 'app_url' => config('v2board.app_url'),
                 'subscribe_url' => config('v2board.subscribe_url'),

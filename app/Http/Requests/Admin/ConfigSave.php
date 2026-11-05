@@ -46,6 +46,7 @@ class ConfigSave extends FormRequest
         'force_https' => 'in:0,1',
         'stop_register' => 'in:0,1',
         'app_name' => '',
+        'admin_app_name' => 'nullable|string|max:80',
         'app_description' => '',
         'app_url' => 'nullable|url',
         'subscribe_url' => 'nullable',

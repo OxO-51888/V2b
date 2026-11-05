@@ -1,10 +1,10 @@
 (function () {
     'use strict';
     var Component;
-    var modules = [['core', '核心业务'], ['client_gateway', '客户端网关'], ['telegram', 'Telegram'],
+    var modules = [['core', '核心业务'], ['client_gateway', '客户端网关'], ['telegram', 'TG机器人'],
         ['support', '客服中心'], ['security', '安全风控'], ['system', '系统运行']];
     var names = { order_handle: '订单队列', traffic_fetch: '流量消费队列', stat: '统计队列',
-        send_email: '邮件队列', send_email_mass: '邮件群发队列', send_telegram: 'Telegram 消息队列', default: '默认队列' };
+        send_email: '邮件队列', send_email_mass: '邮件群发队列', send_telegram: 'TG机器人消息队列', default: '默认队列' };
     var labels = { ok: '正常', configured: '已配置', disabled: '已停用', unconfigured: '未配置',
         unknown: '待确认', warning: '需检查', error: '异常', running: '执行中', idle: '暂无请求', active: '有请求' };
     function number(v) { return typeof v === 'number' && Number.isFinite(v) ? String(v) : '—'; }

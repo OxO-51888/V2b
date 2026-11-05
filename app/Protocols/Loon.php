@@ -248,15 +248,20 @@ class Loon
             "{$server['name']}=hysteria2",
             "{$server['host']}",
             "{$firstPort}",
-            "password={$password}",
+            '"' . addcslashes($password, '\\"') . '"',
             "download-bandwidth={$server['up_mbps']}",
             $serverName ? "sni={$serverName}" : "",
             'udp=true'
         ];
+        if (count($parts) > 1 || str_contains($firstPart, '-')) {
+            $ports = implode(',', array_map('trim', $parts));
+            $config[] = 'server-ports="' . str_replace('-', ':', $ports) . '"';
+            $config[] = 'hop-interval=30';
+        }
         if (!empty($insecure)) {
             array_push($config, $insecure ? 'skip-cert-verify=true' : 'skip-cert-verify=false');
         }
-        if (isset($server['obfs'])){
+        if (($server['obfs'] ?? '') === 'salamander' && !empty($server['obfs_password'])) {
             array_push($config, 'salamander-password=' . $server['obfs_password']);
         }
         $config = array_filter($config);

@@ -7424,15 +7424,34 @@
                 }, f.a.createElement("div", {
                     className: ""
                 }, f.a.createElement(m, {
-                    title: "\u7ad9\u70b9\u540d\u79f0",
-                    description: "\u7528\u4e8e\u663e\u793a\u9700\u8981\u7ad9\u70b9\u540d\u79f0\u7684\u5730\u65b9\u3002"
-                }, f.a.createElement("input", {
+                    title: "\u4eea\u8868\u76d8\u9690\u79c1\u6a21\u5f0f"
+                }, f.a.createElement(window.AdminDashboardPrivacy.control(f.a, l["a"], q["b"]))), f.a.createElement("div", {
+                    className: "admin-site-names"
+                }, f.a.createElement("div", {
+                    className: "admin-site-name-field"
+                }, f.a.createElement("label", { htmlFor: "public-site-name" },
+                    f.a.createElement("strong", null, "\u7ad9\u70b9\u540d\u79f0"),
+                    f.a.createElement("small", null, "\u7528\u4e8e\u663e\u793a\u9700\u8981\u7ad9\u70b9\u540d\u79f0\u7684\u5730\u65b9\u3002")
+                ), f.a.createElement("input", {
+                    id: "public-site-name",
                     type: "text",
                     className: "form-control",
                     placeholder: "\u8bf7\u8f93\u5165\u7ad9\u70b9\u540d\u79f0",
                     defaultValue: t.app_name,
                     onChange: e=>this.set("site", "app_name", e.target.value)
-                })), f.a.createElement(m, {
+                })), f.a.createElement("div", {
+                    className: "admin-site-name-field"
+                }, f.a.createElement("label", { htmlFor: "admin-site-name" },
+                    f.a.createElement("strong", null, "\u540e\u53f0\u7ad9\u70b9\u540d\u79f0")
+                ), f.a.createElement("input", {
+                    id: "admin-site-name",
+                    type: "text",
+                    className: "form-control",
+                    placeholder: "\u8bf7\u8f93\u5165\u540e\u53f0\u7ad9\u70b9\u540d\u79f0",
+                    maxLength: 80,
+                    defaultValue: t.admin_app_name || "",
+                    onChange: e=>this.set("site", "admin_app_name", e.target.value)
+                }))), f.a.createElement(m, {
                     title: "\u7ad9\u70b9\u63cf\u8ff0",
                     description: "\u7528\u4e8e\u663e\u793a\u9700\u8981\u7ad9\u70b9\u63cf\u8ff0\u7684\u5730\u65b9\u3002"
                 }, f.a.createElement("input", {
@@ -7485,8 +7504,6 @@
                     defaultValue: t.subscribe_path,
                     onChange: e => this.set("site", "subscribe_path", e.target.value)
                 })), f.a.createElement(m, {
-                    title: "\u4eea\u8868\u76d8\u9690\u79c1\u6a21\u5f0f"
-                }, f.a.createElement(window.AdminDashboardPrivacy.control(f.a, l["a"], q["b"]))), f.a.createElement(m, {
                     title: "\u505c\u6b62\u65b0\u7528\u6237\u6ce8\u518c",
                     description: "\u5f00\u542f\u540e\u4efb\u4f55\u4eba\u90fd\u5c06\u65e0\u6cd5\u8fdb\u884c\u6ce8\u518c\u3002"
                 }, f.a.createElement(l["a"], {
@@ -8139,7 +8156,7 @@
                         type: "config/testSendMail"
                     })
                 }, "\u53d1\u9001\u6d4b\u8bd5\u90ae\u4ef6")))), f.a.createElement(s["a"].TabPane, {
-                    tab: "Telegram",
+                    tab: "TG机器人",
                     key: "telegram"
                 }, f.a.createElement("div", {
                     className: ""
@@ -18624,6 +18641,7 @@
                                     return e.abrupt("return");
                                 case 9:
                                     return "string" === typeof (null === (t = o.data.invite) || void 0 === t ? void 0 : t.commission_withdraw_method) && (o.data.invite.commission_withdraw_method = o.data.invite.commission_withdraw_method.split(",")),
+                                    window.AdminBranding.apply(o.data.site),
                                     "string" === typeof (null === (i = o.data.site) || void 0 === i ? void 0 : i.email_whitelist_suffix) && (o.data.site.email_whitelist_suffix = o.data.site.email_whitelist_suffix.split(",")),
                                     "string" === typeof (null === (j = o.data.deposit) || void 0 === j ? void 0 : j.deposit_bounus) && (o.data.deposit.deposit_bounus = o.data.deposit.deposit_bounus.split(",")),
                                     e.next = 13,
@@ -22934,9 +22952,12 @@
             }
             componentDidMount() {
                 this.privacyUnsubscribe = window.AdminDashboardPrivacy.subscribe(() => this.forceUpdate());
+                this.brandingListener = () => this.forceUpdate();
+                window.addEventListener('admin-branding-change', this.brandingListener);
             }
             componentWillUnmount() {
                 this.privacyUnsubscribe();
+                window.removeEventListener('admin-branding-change', this.brandingListener);
             }
             renderMenu(e, t, n, r) {
                 if (n === "/dashboard" && window.AdminDashboardPrivacy.enabled()) return null;
@@ -23007,7 +23028,7 @@
                     className: "content-side content-side-full"
                 }, o.a.createElement("ul", {
                     className: "nav-main"
-                }, this.state.nav.map(e=>{
+                }, window.AdminDashboardPrivacy.menu(this.state.nav).map(e=>{
                     return this.renderMenu(e.type, e.title, e.href, e.icon)
                 }
                 ))), o.a.createElement("div", {
@@ -28157,156 +28178,34 @@
     FPmv: function(e, t, n) {
         "use strict";
         n.r(t);
-        var r, i = n("q1tI"), o = n.n(i), a = n("/MKj"), s = (n("/zsF"),
-        n("PArb")), l = (n("5Dmo"),
-        n("3S7+")), c = (n("Pwec"),
-        n("CtXQ")), u = n("wd/R"), h = n.n(u), f = (n("Y2fQ"),
-        n("NfUx")), d = n.n(f), p = n("CgOb"), m = n("X0q5");
-        class g extends o.a.Component {
-            constructor() {
-                super(...arguments),
-                this.state = {},
-                this.chatCount = 0
-            }
+        var i = n("q1tI"), o = n.n(i), a = n("/MKj"), p = n("CgOb"), m = n("X0q5");
+        class TicketConversation extends o.a.Component {
             componentDidMount() {
-                this.chatScroll()
+                this.fetchTicket();
+                this.props.dispatch({type:"plan/fetch"});
             }
-            componentDidUpdate() {
-                var e, t;
-                this.chatCount !== (null === (e = this.props.ticket) || void 0 === e ? void 0 : e.message.length) && (this.chatCount = null === (t = this.props.ticket) || void 0 === t ? void 0 : t.message.length,
-                this.chatScroll())
+            componentDidUpdate(previous) {
+                if (previous.match.params.ticket_id !== this.props.match.params.ticket_id) this.fetchTicket();
             }
-            chatScroll() {
-                this.refs.chat && this.refs.chat.scrollTo(0, this.refs.chat.scrollHeight)
+            fetchTicket() {
+                this.props.dispatch({type:"ticket/fetchById",id:this.props.match.params.ticket_id});
             }
             render() {
-                var e, t, n = this.props.ticket;
-                return o.a.createElement("div", null, o.a.createElement("div", {
-                    className: "block-content-full bg-gray-lighter p-3"
-                }, o.a.createElement("span", {
-                    className: d.a.tag
-                }, null === (e = this.props.ticket) || void 0 === e ? void 0 : e.subject), o.a.createElement("div", {
-                    className: d.a.ctrl
-                }, o.a.createElement(p["a"], {
-                    userId: null === n || void 0 === n ? void 0 : n.user_id
-                }, o.a.createElement(l["a"], {
-                    title: "\u7528\u6237\u7ba1\u7406",
-                    placement: "left"
-                }, o.a.createElement(c["a"], {
-                    type: "user"
-                }))), o.a.createElement(s["a"], {
-                    type: "vertical"
-                }), o.a.createElement(m["a"], {
-                    userId: null === n || void 0 === n ? void 0 : n.user_id,
-                    key: null === n || void 0 === n ? void 0 : n.user_id
-                }, o.a.createElement(l["a"], {
-                    title: "TA\u7684\u6d41\u91cf\u8bb0\u5f55",
-                    placement: "left"
-                }, o.a.createElement(c["a"], {
-                    type: "solution"
-                }))))), o.a.createElement("div", {
-                    className: "bg-white js-chat-messages block-content block-content-full text-wrap-break-word overflow-y-auto ".concat(d.a.content),
-                    ref: "chat"
-                }, null === (t = this.props.ticket) || void 0 === t ? void 0 : t.message.map(e=>{
-                    return e.is_me ? o.a.createElement("div", null, o.a.createElement("div", {
-                        className: "font-size-sm text-muted my-2 text-right"
-                    }, h()(1e3 * e.created_at).format("YYYY/MM/DD HH:mm")), o.a.createElement("div", {
-                        className: "text-right ml-4"
-                    }, o.a.createElement("div", {
-                        className: "d-inline-block bg-gray-lighter px-3 py-2 mb-2 mw-100 rounded text-left"
-                    }, e.message))) : o.a.createElement("div", null, o.a.createElement("div", {
-                        className: "font-size-sm text-muted my-2"
-                    }, h()(1e3 * e.created_at).format("YYYY/MM/DD HH:mm")), o.a.createElement("div", {
-                        className: "mr-4"
-                    }, o.a.createElement("div", {
-                        className: "d-inline-block bg-success-lighter px-3 py-2 mb-2 mw-100 rounded text-left"
-                    }, e.message)))
-                }
-                )), o.a.createElement("div", {
-                    className: "js-chat-form block-content p-2 bg-body-dark ".concat(d.a.input)
-                }, o.a.createElement("input", {
-                    onKeyDown: e=>this.props.onKeyDown(e, ()=>{
-                        this.refs.message && (this.refs.message.value = "")
-                    }
-                    ),
-                    ref: "message",
-                    type: "text",
-                    className: "js-chat-input bg-body-dark border-0 form-control form-control-alt",
-                    placeholder: "\u8f93\u5165\u5185\u5bb9\u56de\u590d\u5de5\u5355...",
-                    onChange: e=>this.props.onChange(e)
-                })))
+                var id = this.props.match.params.ticket_id, ticket = this.props.ticket.ticket || {};
+                if (String(ticket.id) !== String(id)) return o.a.createElement("div", {className:"p-3"}, "\u6b63\u5728\u52a0\u8f7d...");
+                return o.a.createElement("div", {style:{height:"100dvh",display:"flex",flexDirection:"column",overflow:"hidden"}},
+                    o.a.createElement("div", {className:"block-content-full bg-gray-lighter p-3",style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap",flexShrink:0}},
+                        o.a.createElement("strong", null, ticket.subject), o.a.createElement("div", {style:{display:"flex",gap:16}},
+                    o.a.createElement(p["a"], {userId:ticket.user_id}, o.a.createElement("button", {type:"button",className:"btn btn-sm btn-light"}, "\u7528\u6237\u7ba1\u7406")),
+                    o.a.createElement(m["a"], {userId:ticket.user_id,key:ticket.user_id}, o.a.createElement("button", {type:"button",className:"btn btn-sm btn-light"}, "\u6d41\u91cf\u8bb0\u5f55")))),
+                    o.a.createElement("iframe", {
+                        key:id, title:"\u5de5\u5355\u5bf9\u8bdd", src:"/tickets/index.html?v=20261104-3&scope=admin&theme=admin&id="+encodeURIComponent(id),
+                        style:{display:"block",width:"100%",height:0,flex:"1 1 auto",minHeight:0,border:0},
+                        referrerPolicy:"same-origin"
+                    }));
             }
         }
-        class v extends o.a.Component {
-            constructor(e) {
-                super(e),
-                this.state = {
-                    message: void 0,
-                    submit: {}
-                }
-            }
-            componentDidMount() {
-                this.props.dispatch({
-                    type: "ticket/fetchById",
-                    id: this.props.match.params.ticket_id
-                }),
-                this.props.dispatch({
-                    type: "plan/fetch"
-                }),
-                this.check()
-            }
-            check() {
-                r = setTimeout(()=>{
-                    this.props.dispatch({
-                        type: "ticket/fetchById",
-                        id: this.props.match.params.ticket_id
-                    }),
-                    this.check()
-                }
-                , 5e3)
-            }
-            componentWillUnmount() {
-                clearTimeout(r)
-            }
-            reply(e) {
-                this.props.dispatch({
-                    type: "ticket/reply",
-                    id: this.props.match.params.ticket_id,
-                    msg: this.state.message,
-                    callback: ()=>{
-                        e()
-                    }
-                })
-            }
-            render() {
-                var e = this.props.user.user
-                  , t = this.props.ticket
-                  , n = t.ticket
-                  , r = t.replyLoading;
-                return o.a.createElement(g, {
-                    ticket: n,
-                    user: e,
-                    onKeyDown: (e,t)=>{
-                        13 !== e.keyCode || r || this.reply(t)
-                    }
-                    ,
-                    onChange: e=>{
-                        this.setState({
-                            message: e.target.value
-                        })
-                    }
-                })
-            }
-        }
-        t["default"] = Object(a["c"])(e=>{
-            var t = e.user
-              , n = e.ticket;
-            return {
-                user: t,
-                ticket: n
-            }
-        }
-        )(v)
+        t["default"] = Object(a["c"])(e=>({ticket:e.ticket}))(TicketConversation)
     },
     FYw3: function(e, t, n) {
         "use strict";
@@ -42826,7 +42725,12 @@
             }
             toChat(e) {
                 var t = window.location.origin + window.location.pathname + "#/ticket/" + e;
-                -1 === window.navigator.userAgent.toLowerCase().indexOf("mobile") && -1 === window.navigator.userAgent.toLowerCase().indexOf("ipad") ? window.open(t, "_blank", "height=600,width=800,top=0,left=0,toolbar=no,menubar=no,scrollbars=no,resizable=no,location=no,status=no") : window.location.href = t
+                if (/mobile|ipad/i.test(window.navigator.userAgent)) { window.location.href = t; return; }
+                var width = Math.min(1120, Math.max(320, window.screen.availWidth - 40)),
+                    height = Math.min(800, Math.max(320, window.screen.availHeight - 100)),
+                    left = (window.screen.availLeft || 0) + Math.max(0, Math.round((window.screen.availWidth - width) / 2)),
+                    top = (window.screen.availTop || 0) + Math.max(0, Math.round((window.screen.availHeight - height - 80) / 2));
+                window.open(t, "_blank", "height="+height+",width="+width+",top="+top+",left="+left+",toolbar=no,menubar=no,scrollbars=no,resizable=yes,location=no,status=no")
             }
             onSearch(e, t) {
                 clearTimeout(this.onSearchTimeout),
@@ -72483,11 +72387,6 @@
                 }
                 .bind(this), 400)
             }
-            dumpCSV() {
-                this.props.dispatch({
-                    type: "user/dumpCSV"
-                })
-            }
             ban() {
                 p["a"].confirm({
                     title: "\u63d0\u9192",
@@ -72740,9 +72639,6 @@
                     style: {
                         padding: 15
                     }
-                }, g.a.createElement(f["a"], {
-                    title: "Tips\uff1a\u53ef\u4ee5\u4f7f\u7528\u8fc7\u6ee4\u5668\u8fc7\u6ee4\u540e\u518d\u4f7f\u7528\u64cd\u4f5c\u5bf9\u8fc7\u6ee4\u7684\u7528\u6237\u8fdb\u884c\u64cd\u4f5c\u3002",
-                    placement: "right"
                 }, g.a.createElement(C["a"], null, g.a.createElement(O["a"], {
                     key: E.length,
                     value: E,
@@ -72832,11 +72728,7 @@
                 }, g.a.createElement(u["a"], {
                     type: "filter"
                 }), " \u8fc7\u6ee4\u5668")), g.a.createElement(l["a"], {
-                    overlay: g.a.createElement(c["a"], null, g.a.createElement(c["a"].Item, null, g.a.createElement("a", {
-                        onClick: ()=>this.dumpCSV()
-                    }, g.a.createElement(u["a"], {
-                        type: "file-excel"
-                    }), " \u5bfc\u51faCSV")), g.a.createElement(c["a"].Item, null, g.a.createElement(y["a"], null, g.a.createElement("a", null, g.a.createElement(u["a"], {
+                    overlay: g.a.createElement(c["a"], null, g.a.createElement(c["a"].Item, null, g.a.createElement(y["a"], null, g.a.createElement("a", null, g.a.createElement(u["a"], {
                         type: "mail"
                     }), " \u53d1\u9001\u90ae\u4ef6"))), g.a.createElement(c["a"].Item, {
                         disabled: !E.length
@@ -72855,7 +72747,7 @@
                     }), " \u6279\u91cf\u5220\u9664")))
                 }, g.a.createElement(s["a"], null, g.a.createElement(u["a"], {
                     type: "select"
-                }), "\u64cd\u4f5c")))), g.a.createElement(T["a"], null, g.a.createElement(s["a"], {
+                }), "\u64cd\u4f5c"))), g.a.createElement(T["a"], null, g.a.createElement(s["a"], {
                     className: "ml-2"
                 }, g.a.createElement(u["a"], {
                     type: "user-add"
@@ -83557,50 +83449,6 @@
                                 case 12:
                                     "function" === typeof r && r();
                                 case 13:
-                                case "end":
-                                    return e.stop()
-                                }
-                        }, e)
-                    })()
-                },
-                dumpCSV(e, t) {
-                    var n = t.select;
-                    return f().mark(function e() {
-                        var t, i, o, s, c, u;
-                        return f().wrap(function(e) {
-                            while (1)
-                                switch (e.prev = e.next) {
-                                case 0:
-                                    return e.next = 2,
-                                    n(e=>e.user);
-                                case 2:
-                                    return t = e.sent,
-                                    i = t.filter,
-                                    r["a"].loading("\u5bfc\u51fa\u4e2d"),
-                                    e.next = 7,
-                                    Object(a["b"])("/" + window.settings.secure_path + "/user/dumpCSV", {
-                                        filter: i
-                                    });
-                                case 7:
-                                    if (o = e.sent,
-                                    r["a"].destroy(),
-                                    200 === o.code) {
-                                        e.next = 11;
-                                        break
-                                    }
-                                    return e.abrupt("return");
-                                case 11:
-                                    s = new Blob([o.buffer],{
-                                        type: "text/plain,charset=UTF-8"
-                                    }),
-                                    c = window.URL.createObjectURL(s),
-                                    u = document.createElement("a"),
-                                    u.href = c,
-                                    u.style.display = "none",
-                                    u.download = l()().format("YYYY-MM-DD HH:mm:ss") + ".csv",
-                                    u.click(),
-                                    window.URL.revokeObjectURL(c);
-                                case 19:
                                 case "end":
                                     return e.stop()
                                 }

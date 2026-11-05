@@ -224,6 +224,13 @@ class Surge
             // 'tfo=true', 
             'udp-relay=true'
         ];
+        if (count($parts) > 1 || str_contains($firstPart, '-')) {
+            $config[] = 'port-hopping="' . implode(';', array_map('trim', $parts)) . '"';
+            $config[] = 'port-hopping-interval=30';
+        }
+        if (($server['obfs'] ?? '') === 'salamander' && !empty($server['obfs_password'])) {
+            $config[] = 'salamander-password=' . $server['obfs_password'];
+        }
         if (!empty($insecure)) {
             array_push($config, $insecure ? 'skip-cert-verify=true' : 'skip-cert-verify=false');
         }

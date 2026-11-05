@@ -150,6 +150,55 @@
     }, { passive: false });
   }
   function nearBottom() { return $("messages").scrollHeight - $("messages").scrollTop - $("messages").clientHeight < 80; }
+  let followingBottom = true, bottomFrame = 0, scrollPosition = null;
+  function rememberScroll() {
+    const box = $("messages");
+    scrollPosition = { top: box.scrollTop, height: box.scrollHeight, viewport: box.clientHeight };
+  }
+  function settleBottom() {
+    if (bottomFrame || !followingBottom || !state.active || suspended || document.hidden) return;
+    bottomFrame = requestAnimationFrame(() => {
+      bottomFrame = 0;
+      if (followingBottom && state.active && !suspended && !document.hidden) bottom();
+    });
+  }
+  function setupBottomTracking() {
+    const box = $("messages");
+    const editable = target => target?.closest?.('input,textarea,select,[contenteditable]');
+    // Keep the latest message anchored through asynchronous layout changes, not just insertion.
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(settleBottom);
+      [box, $("list"), $("older"), $("empty")].forEach(node => observer.observe(node));
+    }
+    box.addEventListener("wheel", event => {
+      if (!event.ctrlKey && !editable(event.target) && event.deltaY < 0) followingBottom = false;
+    }, { passive: true });
+    let touchY = null;
+    box.addEventListener("touchstart", event => { touchY = event.touches[0]?.clientY ?? null; }, { passive: true });
+    box.addEventListener("touchmove", event => {
+      const y = event.touches[0]?.clientY;
+      if (touchY !== null && y > touchY) followingBottom = false;
+      touchY = y ?? null;
+    }, { passive: true });
+    box.addEventListener("pointerdown", event => {
+      const rect = box.getBoundingClientRect();
+      if (event.pointerType === "mouse" && event.clientX >= rect.left + box.clientLeft + box.clientWidth) followingBottom = false;
+    });
+    box.addEventListener("keydown", event => {
+      if (!editable(event.target) && (["ArrowUp", "PageUp", "Home"].includes(event.key) || event.key === " " && event.shiftKey)) followingBottom = false;
+    });
+    box.addEventListener("scroll", () => {
+      if (!box.clientHeight) return;
+      const sameLayout = scrollPosition && scrollPosition.height === box.scrollHeight && scrollPosition.viewport === box.clientHeight;
+      if (sameLayout && box.scrollTop < scrollPosition.top - 1) followingBottom = false;
+      if (box.scrollHeight - box.clientHeight - box.scrollTop <= 2) followingBottom = true;
+      rememberScroll(); read();
+    }, { passive: true });
+    box.addEventListener("load", settleBottom, true);
+    window.addEventListener("resize", settleBottom);
+    document.fonts?.ready.then(settleBottom);
+    rememberScroll();
+  }
   function unreadBadge() {
     state.unread = unseen.size;
     $("unread").hidden = !state.unread && !state.loadingLatest;
@@ -173,7 +222,11 @@
       if (state.active && !suspended && state.viewed > state.acknowledged && !readTimer) readTimer = setTimeout(() => { readTimer = 0; read(); }, 5000);
     }
   }
-  function bottom(explicit = false) { $("messages").scrollTop = $("messages").scrollHeight; read(explicit); }
+  function bottom(explicit = false) {
+    followingBottom = true;
+    $("messages").scrollTop = $("messages").scrollHeight;
+    rememberScroll(); read(explicit);
+  }
   async function viewLatest() {
     if (state.loadingLatest || !state.me || !state.active || suspended) return;
     const requestEpoch = epoch;
@@ -246,8 +299,9 @@
   function display(rows, reset, cutoff) {
     pruneExpiredRows(cutoff);
     rows = rows.filter(row => !state.retentionCutoff || !(row.created_at < state.retentionCutoff));
-    const stick = nearBottom(), oldHeight = $("messages").scrollHeight, oldTop = $("messages").scrollTop;
+    const stick = followingBottom, oldHeight = $("messages").scrollHeight, oldTop = $("messages").scrollTop;
     const previous = new Set(state.rows.keys());
+    $("older").hidden = !state.hasMore;
     if (reset) {
       // Only explicit history pagination retains older windows during a long session.
       const oldest = rows.length ? rows[0].created_at : 0;
@@ -312,6 +366,7 @@
     if (reset && (stick || previous.size === 0)) bottom();
     else if (!reset) $("messages").scrollTop = oldTop + $("messages").scrollHeight - oldHeight;
     else $("messages").scrollTop = oldTop;
+    rememberScroll();
   }
   function schedulePoll(delay = 3500) {
     clearTimeout(pollTimer); pollTimer = 0;
@@ -330,8 +385,8 @@
           if (revision !== mutationRevision) { state.refreshQueued = true; continue; }
           state.me.muted = data.muted;
           const expired = pruneExpiredRows(data.retention_cutoff), signature = JSON.stringify([data.messages, state.me.id, state.me.moderator]);
-          if (expired || signature !== state.signature) { display(data.messages, true); state.signature = signature; }
           if (!state.paged) state.hasMore = data.has_more;
+          if (expired || signature !== state.signature) { display(data.messages, true); state.signature = signature; }
           $("older").hidden = !state.hasMore; $("status").textContent = state.me.muted ? "当前已被禁言" : "已连接";
           failures = 0; if (state.errorScope === "connection") error(""); controls(); read();
         } while (state.refreshQueued && state.active && !suspended);
@@ -498,24 +553,26 @@
   $("send").onclick = sendMessage;
   $("older").onclick = async () => {
     const rows = Array.from(state.rows.values()).sort((a, b) => a.created_at - b.created_at); if (!rows.length) return;
+    followingBottom = false;
     const revision = mutationRevision;
     $("older").disabled = true;
     try {
       const data = await api("history", { before: rows[0].id });
       if (revision !== mutationRevision) { error("消息已更新，请再次加载更早消息"); return; }
       state.paged = true; state.hasMore = data.has_more;
-      display(data.messages, false, data.retention_cutoff); $("older").hidden = !state.hasMore;
+      display(data.messages, false, data.retention_cutoff);
     } catch (e) { if (!e.stale) error(e.message); }
     finally { $("older").disabled = false; }
   };
   $("refresh").onclick = () => { error(""); state.signature = null; connect(); };
-  $("unread").onclick = viewLatest; $("messages").addEventListener("scroll", () => read(), { passive: true });
+  $("unread").onclick = viewLatest;
   $("close-viewer").onclick = () => $("viewer").close();
   window.addEventListener("storage", () => { if (auth() !== startingAuth) { deactivateComposer(); error("登录已变化，请返回面板重新进入"); } });
   function resume() {
     if (!state.active) return;
     if (auth() !== startingAuth) { deactivateComposer(); error("登录已变化，请返回面板重新进入"); return; }
     suspended = false; state.readAt = 0; state.refreshQueued = true; controls(); unreadBadge(); drainImages();
+    settleBottom();
     state.me ? poll(true) : connect();
   }
   document.addEventListener("visibilitychange", () => { if (document.hidden) { clearTimeout(pollTimer); pollTimer = 0; } else resume(); });
@@ -535,5 +592,6 @@
     finally { state.connecting = false; schedulePoll(state.refreshQueued ? 0 : failures ? Math.min(30000, 3500 * 2 ** Math.min(failures, 3)) : 3500); }
   }
   setupScrollChaining();
+  setupBottomTracking();
   connect();
 })();

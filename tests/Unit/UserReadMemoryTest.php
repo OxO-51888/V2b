@@ -16,7 +16,6 @@ use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Facade;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 use Tests\Support\UserReadDatabase;
 
 class UserReadMemoryTest extends TestCase
@@ -45,16 +44,6 @@ class UserReadMemoryTest extends TestCase
             $property = new \ReflectionProperty($job, 'params');
             return ['queue' => $job->queue, 'params' => $property->getValue($job)];
         })->all();
-    }
-
-    private function csv(array $filters = []): string
-    {
-        $response = (new UserController())->dumpCSV(new Request(['filter' => $filters]));
-        $this->assertInstanceOf(StreamedResponse::class, $response);
-        $this->assertSame('text/csv; charset=UTF-8', $response->headers->get('Content-Type'));
-        ob_start();
-        try { $response->sendContent(); return ob_get_contents(); }
-        finally { ob_end_clean(); }
     }
 
     public function testBatchesAreBoundedWithNarrowColumnsAndNoDuplicates(): void
@@ -101,7 +90,7 @@ class UserReadMemoryTest extends TestCase
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('filters')]
-    public function testFiltersHaveIdenticalRecipientsListTotalsAndCsvRows(array $filter, array $where): void
+    public function testFiltersHaveIdenticalRecipientsAndListTotals(array $filter, array $where): void
     {
         $query = User::query();
         if ($where) {
@@ -121,19 +110,13 @@ class UserReadMemoryTest extends TestCase
             $this->assertSame('notify', $job['params']['template_name']);
             $this->assertSame('<p>Fixture</p>', $job['params']['template_value']['content']);
         }
-        $csv = $this->csv($filter);
-        $this->assertStringStartsWith("\xEF\xBB\xBF", $csv);
-        $rows = explode("\r\n", $csv);
-        $this->assertSame('', array_pop($rows));
-        array_shift($rows);
-        $this->assertSame($expected->pluck('email')->all(), array_map(function ($row) { return explode(',', $row)[0]; }, $rows));
     }
 
-    public function testCsvRetainsLegacyBytesIncludingNegativeTrafficAndEmptyDeviceColumn(): void
+    public function testUserExportImplementationIsRemoved(): void
     {
-        $csv = $this->csv([['key' => 'id', 'condition' => '=', 'value' => 11]]);
-        $this->assertSame("\xEF\xBB\xBF邮箱,余额,推广佣金,总流量,设备数限制,剩余流量,套餐到期时间,订阅计划,订阅地址\r\n"
-            . "fixture11@example.invalid,0.11,0.1,10, , -2,长期有效,Plan B,https://fixture.invalid/api/v1/client/subscribe?token=token-11\r\n", $csv);
+        $this->assertFalse(method_exists(UserController::class, 'dumpCSV'));
+        $routes = file_get_contents(dirname(__DIR__, 2) . '/app/Http/Routes/V1/AdminRoute.php');
+        $this->assertStringNotContainsString('dumpCSV', $routes);
     }
 
     public function testMailRetainsRequestedSortAcrossMultipleBatches(): void

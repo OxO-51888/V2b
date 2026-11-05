@@ -183,7 +183,7 @@
     return el;
   };
   N.closeModal = () => {if(closeActiveModal)closeActiveModal();modalCallback=null;};
-  N.confirm = (title,text,callback) => {N.modal(title,`<p>${N.e(text)}</p><div class="row end">${N.button('取消','close-modal','','secondary')}${N.button('确认','confirm')}</div>`); modalCallback=callback;};
+  N.confirm = (title,text,callback,multiline=false) => {N.modal(title,`<p${multiline?' style="white-space:pre-line"':''}>${N.e(text)}</p><div class="row end">${N.button('取消','close-modal','','secondary')}${N.button('确认','confirm')}</div>`); modalCallback=callback;};
   N.actions['close-modal']=N.closeModal;
   N.actions.confirm=async()=>{const cb=modalCallback; if(cb){await cb();N.closeModal();}};
   // Reuse only bounded, account-scoped reads. Payment checks and actions always reach the server.
@@ -443,7 +443,12 @@
   N.actions['client-guide']=()=>{N.closeModal();N.go('knowledge');};
   N.actions['subscription-qr']=()=>{const url=S.sub.subscribe_url;if(!clientSubscriptionURL())return N.toast('暂无可用订阅，请先购买订阅');const modal=N.modal('订阅二维码','<p class="muted">使用客户端扫描二维码添加订阅。</p><div class="subscription-qr"></div>');N.qr(url,modal.querySelector('.subscription-qr'));};
   N.actions['import-sub']=()=>{if(!clientSubscriptionURL())return N.toast('暂无可用订阅，请先购买订阅');N.modal('一键订阅',`<p class="muted">选择设备系统，点击已安装的客户端导入订阅。</p>${N.clientPicker()}`);};
-  N.actions['new-period']=()=>N.confirm('提前开启周期','此操作将扣除订阅剩余时长并重置流量，服务器将检查是否符合条件。',async()=>{await N.api.post('/user/newPeriod');await N.refreshCore();N.renderCurrent();N.toast('已开启新周期');});
+  N.actions['new-period']=()=>{
+    const impact=S.sub.new_period_impact;
+    const deduction=impact&&impact.has_enough_time?`本次扣减套餐时长：${impact.deduct_days} 天\n套餐到期日提前至：${impact.new_expired_date||N.date(impact.new_expired_at)}\n${impact.next_reset_date?'下次流量重置日期：'+impact.next_reset_date:impact.next_reset_date===null?'套餐到期前不再自动重置流量。':'请刷新页面获取下次流量重置日期。'}`:'当前套餐不支持提前开启周期或剩余有效期不足，确认时将再次检查。';
+    const confirmation=impact?{expected_deduct_days:impact.deduct_days,expected_expired_at:impact.current_expired_at}:{};
+    return N.confirm('提前开启周期',`已用流量须超过80%。\n确认后立即开启下一个流量周期，恢复套餐一个周期的流量额度。\n${deduction}\n当前剩余流量作废，不会结转。操作成功后无法撤销。`,async()=>{await N.api.post('/user/newPeriod',confirmation);await N.refreshCore();N.renderCurrent();N.toast('已开启新周期');},true);
+  };
   N.pages.dashboard={load:async()=>N.list(await N.api.get('/user/notice/fetch',{current:1,pageSize:3})),render:(_route,notices)=>{
     const s=S.sub, total=Number(s.transfer_enable||0),used=Number(s.u||0)+Number(s.d||0),left=Math.max(0,total-used),pct=total>0?Math.max(0,Math.min(100,Math.round(used/total*10000)/100)):0,active=s.plan_id&&(s.expired_at===null||Number(s.expired_at)*1000>Date.now());
     const plan=s.plan||{},hasSub=!!s.plan_id;

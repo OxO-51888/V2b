@@ -21,6 +21,16 @@
         enabled: function () { return enabled; },
         subscribe: subscribe,
         apply: apply,
+        menu: function (items) {
+            if (!enabled) return items;
+            var queue = items.find(function (item) { return item.href === '/queue'; });
+            if (!queue) return items.filter(function (item) { return item.href !== '/dashboard'; });
+            var ordered = items.filter(function (item) { return item.href !== '/queue'; })
+                .map(function (item) { return item.href === '/dashboard' ? queue : item; });
+            return ordered.filter(function (item, index) {
+                return item.type !== 'heading' || ordered[index + 1] && ordered[index + 1].type !== 'heading';
+            });
+        },
         // The protected page never mounts while hidden, so it cannot fetch or flash totals.
         guard: function (React, Page, history) {
             return class DashboardPrivacyGuard extends React.Component {

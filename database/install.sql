@@ -554,9 +554,17 @@ CREATE TABLE `v2_ticket_message` (
                                      `user_id` int(11) NOT NULL,
                                      `ticket_id` int(11) NOT NULL,
                                      `message` text CHARACTER SET utf8mb4 NOT NULL,
+                                     `client_request_id` varchar(64) DEFAULT NULL,
+                                     `request_hash` varchar(64) DEFAULT NULL,
+                                     `attachments` json DEFAULT NULL,
+                                     `original_message` text CHARACTER SET utf8mb4,
+                                     `revision` int unsigned NOT NULL DEFAULT 1,
+                                     `edited_at` int unsigned DEFAULT NULL,
+                                     `deleted_at` int unsigned DEFAULT NULL,
                                      `created_at` int(11) NOT NULL,
                                      `updated_at` int(11) NOT NULL,
-                                     PRIMARY KEY (`id`)
+                                     PRIMARY KEY (`id`),
+                                     UNIQUE KEY `ticket_message_request_unique` (`ticket_id`, `user_id`, `client_request_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
 
 

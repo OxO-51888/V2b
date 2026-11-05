@@ -13,57 +13,14 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 class TicketService {
-    public function reply($ticket, $message, $userId)
+    public function reply($ticket, $message, $userId, $requestId = null, array $images = [])
     {
-        DB::beginTransaction();
-        $ticket = Ticket::where('id', $ticket->id)->lockForUpdate()->first();
-        if (!$ticket || (int)$ticket->status !== 0) {
-            DB::rollback();
-            return false;
-        }
-        $ticketMessage = TicketMessage::create([
-            'user_id' => $userId,
-            'ticket_id' => $ticket->id,
-            'message' => $message
-        ]);
-        if ($userId !== $ticket->user_id) {
-            $ticket->reply_status = 1;
-        } else {
-            $ticket->reply_status = 0;
-        }
-        if (!$ticketMessage || !$ticket->save()) {
-            DB::rollback();
-            return false;
-        }
-        DB::commit();
-        return $ticketMessage;
+        return (new TicketMessageService())->send((int)$ticket->id, (int)$userId, false, (string)$message, $requestId, $images);
     }
 
-    public function replyByAdmin($ticketId, $message, $userId):void
+    public function replyByAdmin($ticketId, $message, $userId, $requestId = null, array $images = []):void
     {
-        DB::beginTransaction();
-        $ticket = Ticket::where('id', $ticketId)->lockForUpdate()->first();
-        if (!$ticket) {
-            DB::rollback();
-            abort(500, '工单不存在');
-        }
-        $ticketMessage = TicketMessage::create([
-            'user_id' => $userId,
-            'ticket_id' => $ticket->id,
-            'message' => $message
-        ]);
-        $ticket->status = 0;
-        if ($userId !== $ticket->user_id) {
-            $ticket->reply_status = 1;
-        } else {
-            $ticket->reply_status = 0;
-        }
-        $ticket->touch();
-        if (!$ticketMessage || !$ticket->save()) {
-            DB::rollback();
-            abort(500, '工单回复失败');
-        }
-        DB::commit();
+        (new TicketMessageService())->send((int)$ticketId, (int)$userId, true, (string)$message, $requestId, $images);
     }
 
     public function autoReplyByAi(Ticket $ticket, $question = '', $source = 'user_ticket')
@@ -79,7 +36,7 @@ class TicketService {
             ->where('user_id', $ticket->user_id)
             ->orderBy('id', 'DESC')
             ->first();
-        if (!$lastUserMessage) {
+        if (!$lastUserMessage || $lastUserMessage->deleted_at || $lastUserMessage->attachments || trim((string)$lastUserMessage->message) === '') {
             return false;
         }
         if (TicketMessage::where('ticket_id', $ticket->id)->where('id', '>', $lastUserMessage->id)->exists()) {
@@ -122,7 +79,7 @@ class TicketService {
                 ]);
                 return false;
             }
-            return $this->createAiReplyMessage($ticket, $lastUserMessageId, $adminId, $draft);
+            return $this->createAiReplyMessage($ticket, $lastUserMessageId, $adminId, $draft, (int)$lastUserMessage->revision);
         } catch (Throwable $exception) {
             Log::warning('ticket AI auto reply failed', [
                 'ticket_id' => $ticket->id,
@@ -132,9 +89,9 @@ class TicketService {
         }
     }
 
-    private function createAiReplyMessage(Ticket $ticket, $lastUserMessageId, $adminId, $message): bool
+    private function createAiReplyMessage(Ticket $ticket, $lastUserMessageId, $adminId, $message, ?int $revision = null): bool
     {
-        $created = DB::transaction(function () use ($ticket, $lastUserMessageId, $adminId, $message) {
+        $created = DB::transaction(function () use ($ticket, $lastUserMessageId, $adminId, $message, $revision) {
             $freshTicket = Ticket::where('id', $ticket->id)->lockForUpdate()->first();
             if (!$freshTicket || (int)$freshTicket->status !== 0 || !(int)config('v2board.ticket_ai_auto_reply_enable', 0)) {
                 return null;
@@ -144,6 +101,8 @@ class TicketService {
             if (TicketMessage::where('ticket_id', $freshTicket->id)->where('id', '>', $lastUserMessageId)->exists()) {
                 return null;
             }
+            $source = TicketMessage::where('ticket_id', $freshTicket->id)->whereKey($lastUserMessageId)->first();
+            if (!$source || $source->deleted_at || ($revision !== null && (int)$source->revision !== $revision)) return null;
             if ($this->ticketRequiresHuman($freshTicket)) {
                 return null;
             }
@@ -175,10 +134,11 @@ class TicketService {
         // Handoff policy uses all original user messages, not the model's truncated history.
         TicketMessage::where('ticket_id', $ticket->id)
             ->where('user_id', $ticket->user_id)
-            ->select(['id', 'message'])
+            ->select(['id', 'message', 'original_message'])
             ->chunkById(100, function ($messages) use ($service, &$requested) {
                 foreach ($messages as $message) {
-                    if ($service->ticketTextRequestsHuman((string)$message->message)) {
+                    if ($service->ticketTextRequestsHuman((string)$message->message)
+                        || $service->ticketTextRequestsHuman((string)$message->original_message)) {
                         $requested = true;
                         return false;
                     }
@@ -191,6 +151,7 @@ class TicketService {
     {
         $user = User::where('id', $ticket->user_id)->first();
         $messages = TicketMessage::where('ticket_id', $ticket->id)
+            ->whereNull('deleted_at')
             ->orderBy('id', 'DESC')
             ->limit(120)
             ->get()

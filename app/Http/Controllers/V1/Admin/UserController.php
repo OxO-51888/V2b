@@ -168,30 +168,6 @@ class UserController extends Controller
         ]);
     }
 
-    public function dumpCSV(Request $request)
-    {
-        $userModel = User::orderBy('id', 'asc');
-        $this->filter($request, $userModel);
-        $plan = Plan::pluck('name', 'id');
-        return response()->stream(function () use ($userModel, $plan) {
-            echo "\xEF\xBB\xBF邮箱,余额,推广佣金,总流量,设备数限制,剩余流量,套餐到期时间,订阅计划,订阅地址\r\n";
-            UserBatchService::each($userModel, [
-                'id', 'email', 'balance', 'commission_balance', 'transfer_enable', 'u', 'd',
-                'expired_at', 'plan_id', 'token',
-            ], function ($user) use ($plan) {
-                $expireDate = $user['expired_at'] === NULL ? '长期有效' : date('Y-m-d H:i:s', $user['expired_at']);
-                $balance = $user['balance'] / 100;
-                $commissionBalance = $user['commission_balance'] / 100;
-                $transferEnable = $user['transfer_enable'] ? $user['transfer_enable'] / 1073741824 : 0;
-                $deviceLimit = $user['devce_limit'] ? $user['devce_limit'] : NULL;
-                $notUseFlow = (($user['transfer_enable'] - ($user['u'] + $user['d'])) / 1073741824) ?? 0;
-                $planName = $plan[$user['plan_id'] ?? ''] ?? '无订阅';
-                $subscribeUrl =  Helper::getSubscribeUrl($user['token']);
-                echo "{$user['email']},{$balance},{$commissionBalance},{$transferEnable}, {$deviceLimit}, {$notUseFlow},{$expireDate},{$planName},{$subscribeUrl}\r\n";
-            });
-        }, 200, ['Content-Type' => 'text/csv; charset=UTF-8']);
-    }
-
     public function generate(UserGenerate $request)
     {
         if ($request->input('email_prefix')) {

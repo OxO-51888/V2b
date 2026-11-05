@@ -907,3 +907,12 @@ CREATE TABLE IF NOT EXISTS `v2_client_gateway` (
     KEY `client_gateway_expiry` (`panel_id`, `record_type`, `expires_at`),
     KEY `client_gateway_list` (`panel_id`, `record_type`, `id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+ALTER TABLE `v2_ticket_message` ADD `client_request_id` varchar(64) DEFAULT NULL;
+ALTER TABLE `v2_ticket_message` ADD `request_hash` varchar(64) DEFAULT NULL;
+ALTER TABLE `v2_ticket_message` ADD `attachments` json DEFAULT NULL;
+ALTER TABLE `v2_ticket_message` ADD `original_message` text CHARACTER SET utf8mb4;
+ALTER TABLE `v2_ticket_message` ADD `revision` int unsigned NOT NULL DEFAULT 1;
+ALTER TABLE `v2_ticket_message` ADD `edited_at` int unsigned DEFAULT NULL;
+ALTER TABLE `v2_ticket_message` ADD `deleted_at` int unsigned DEFAULT NULL;
+ALTER TABLE `v2_ticket_message` ADD UNIQUE KEY `ticket_message_request_unique` (`ticket_id`, `user_id`, `client_request_id`);

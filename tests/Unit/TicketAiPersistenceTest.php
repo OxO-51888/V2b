@@ -55,6 +55,13 @@ class TicketAiPersistenceTest extends TestCase
                     } else {
                         $blueprint->integer('ticket_id');
                         $blueprint->text('message');
+                        $blueprint->string('client_request_id', 64)->nullable();
+                        $blueprint->string('request_hash', 64)->nullable();
+                        $blueprint->json('attachments')->nullable();
+                        $blueprint->text('original_message')->nullable();
+                        $blueprint->unsignedInteger('revision')->default(1);
+                        $blueprint->unsignedInteger('edited_at')->nullable();
+                        $blueprint->unsignedInteger('deleted_at')->nullable();
                     }
                 }
             });
@@ -214,10 +221,11 @@ class TicketAiPersistenceTest extends TestCase
     {
         [$ticket] = $this->fixture();
         $ticket->update(['reply_status' => 1]);
+        TicketMessage::create(['ticket_id' => $ticket->id, 'user_id' => 2, 'message' => 'Staff fixture reply']);
         $reply = (new TicketService())->reply($ticket, 'User fixture followup', 1);
         $this->assertInstanceOf(TicketMessage::class, $reply);
         $this->assertSame('User fixture followup', $reply->message);
-        $this->assertSame(2, TicketMessage::count());
+        $this->assertSame(3, TicketMessage::count());
         $this->assertSame(0, (int)$ticket->fresh()->reply_status);
     }
 

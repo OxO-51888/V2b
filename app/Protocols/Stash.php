@@ -368,7 +368,7 @@ class Stash
             'name' => $server['name'],
             'type' => 'hysteria2',
             'server' => $server['host'],
-            'password' => $password,
+            'auth' => $password,
             'skip-cert-verify' => ($tlsSettings['allow_insecure'] ?? 0) == 1 ? true : false,
             'sni' => $tlsSettings['server_name'] ?? '',
             'udp' => true,

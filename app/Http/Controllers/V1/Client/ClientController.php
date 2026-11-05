@@ -44,11 +44,21 @@ class ClientController extends Controller
         $serverService = new ServerService();
         $servers = $serverService->getAvailableServers($user);
         if($flag) {
-            if (!strpos($flag, 'sing')) {
+            if (str_starts_with($flag, 'hiddify')) {
+                preg_match('/hiddify\s+(\d+)/', $flag, $matches);
+                return (new SingboxOld($user, $servers, [
+                    'outbounds_only' => true,
+                    // Hiddify 4+ uses a core with HY2 port hopping support.
+                    'port_hopping' => isset($matches[1]) && (int)$matches[1] >= 4,
+                ]))->handle();
+            }
+            if (strpos($flag, 'sing') === false) {
                 $this->setSubscribeInfoToServers($servers, $user);
                 foreach (array_reverse(glob(app_path('Protocols') . '/*.php')) as $file) {
                     $file = 'App\\Protocols\\' . basename($file, '.php');
-                    $class = new $file($user, $servers);
+                    $class = $file === \App\Protocols\V2rayNG::class
+                        ? new $file($user, $servers, ['colon_ports' => str_contains($flag, 'colon-ports')])
+                        : new $file($user, $servers);
                     if (strpos($flag, $class->flag) !== false) {
                         return $class->handle();
                     }
@@ -62,7 +72,7 @@ class ClientController extends Controller
                 if (!is_null($version) && version_compare($version, '1.12.0', '>=')) {
                     $class = new Singbox($user, $servers, ['client_version' => $version]);
                 } else {
-                    $class = new SingboxOld($user, $servers);
+                    $class = new SingboxOld($user, $servers, ['client_version' => $version]);
                 }
                 return $class->handle();
             }
@@ -90,11 +100,22 @@ class ClientController extends Controller
         $text = strtolower((string)$text);
         if ($text === '') return null;
 
-        if (strpos($text, 'v2rayng') !== false) return 'v2rayng';
+        if (strpos($text, 'v2rayng') !== false) {
+            return preg_match('/sing[- ]?box/i', $text) ? 'v2rayng-colon-ports' : 'v2rayng';
+        }
+        if (preg_match('/\bv2rayg(?:[\/\s]|$)/', $text)) return 'v2rayng-colon-ports';
         if (strpos($text, 'v2rayn') !== false) return 'v2rayn';
         if (strpos($text, 'shadowrocket') !== false) return 'shadowrocket';
         if (strpos($text, 'quantumult%20x') !== false || strpos($text, 'quantumult x') !== false || strpos($text, 'quantumultx') !== false) return 'quantumult%20x';
-        if (strpos($text, 'hiddify') !== false) return 'sing-box 1.11.0';
+        if (strpos($text, 'hiddify') !== false) {
+            if (preg_match('/sing[- ]?box[\/\s]+([0-9.]+(?:-[0-9a-z.-]+)?)/i', $text, $matches)) {
+                return 'sing-box ' . $matches[1];
+            }
+            if (preg_match('/hiddify(?:next)?[\/\s]+(\d+(?:\.\d+)*)/i', $text, $matches)) {
+                return 'hiddify ' . $matches[1];
+            }
+            return 'hiddify';
+        }
         if (preg_match('/\b(?:sfa|sfi)\/?([0-9.]+(?:-[0-9a-z.-]+)?)?\b/i', $text, $matches)) {
             return !empty($matches[1]) ? 'sing-box ' . $matches[1] : 'sing-box 1.12.0';
         }

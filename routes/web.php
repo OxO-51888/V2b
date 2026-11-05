@@ -43,7 +43,9 @@ Route::get('/', function (Request $request) {
 //TODO:: 兼容
 Route::get('/' . config('v2board.secure_path', config('v2board.frontend_admin_path', hash('crc32b', config('app.key')))), function () {
     return view('admin', [
-        'title' => config('v2board.app_name', 'V2Board'),
+        'title' => (string) config('v2board.admin_app_name', '') !== ''
+            ? (string) config('v2board.admin_app_name')
+            : config('v2board.app_name', 'V2Board'),
         'theme_sidebar' => config('v2board.frontend_theme_sidebar', 'light'),
         'theme_header' => config('v2board.frontend_theme_header', 'dark'),
         'theme_color' => config('v2board.frontend_theme_color', 'default'),

@@ -86,58 +86,49 @@ class UserController extends Controller
     public function newPeriod(Request $request) 
     {
         if (!config('v2board.allow_new_period', 0)) {
-            abort(500, __('Renewal is not allowed'));
+            abort(422, '本站暂未开放提前开启流量周期。');
         }
         DB::beginTransaction();
         try {
-            $user = User::find($request->user['id']);
+            $user = User::where('id', $request->user['id'])->lockForUpdate()->first();
             if (!$user) {
-                abort(500, __('The user does not exist'));
+                abort(422, '账号不存在，请重新登录。');
             }
-            if ($user->transfer_enable > $user->u + $user->d) {
-                abort(500, __('You have not used up your traffic, you cannot renew your subscription'));
+            $total = (int) $user->transfer_enable;
+            if ($total <= 0) {
+                abort(422, '当前套餐没有可用流量额度，无法提前开启周期。');
+            }
+            // Compare whole bytes without rounding the displayed percentage or overflowing total * 4.
+            $threshold = intdiv($total, 5) * 4 + intdiv(($total % 5) * 4, 5);
+            if ((int) $user->u + (int) $user->d <= $threshold) {
+                abort(422, '已用流量须超过总流量的80%，才能提前开启下一个周期。');
+            }
+            if (!$user->plan_id || !Plan::find($user->plan_id)) {
+                abort(422, '当前套餐不存在，无法提前开启周期，请联系客服。');
             }
             $userService = new UserService();
-            $reset_day = $userService->getResetDay($user);
-            if ($reset_day === null) {
-                abort(500, __('You do not allow to renew the subscription'));
+            $impact = $userService->getNewPeriodImpact($user);
+            if ($impact === null) {
+                abort(422, '当前套餐已到期或不支持周期重置，无法提前开启下一个周期。');
             }
-            unset($user->plan);
-            $reset_period = $userService->getResetPeriod($user);
-            if ($reset_period === null) {
-                abort(500, __('You do not allow to renew the subscription'));
+            foreach (['expected_deduct_days' => 'deduct_days', 'expected_expired_at' => 'current_expired_at'] as $input => $field) {
+                if ($request->has($input) && (!is_scalar($request->input($input))
+                    || (string) $request->input($input) !== (string) $impact[$field])) {
+                    abort(422, '套餐状态已变化，请刷新页面后重新确认，未扣除套餐时长。');
+                }
             }
-            switch ($reset_period) {
-                case 1:
-                    $reset_day = 30;
-                    $reset_period = 30;
-                    break;
-                case 30:
-                    break;
-                case 12:
-                    $reset_day = 365;
-                    $reset_period = 365;
-                    break;
-                case 365:
-                    break;
-                default:
-                    abort(500, __('Invalid reset period'));
-            }
-            if ($reset_day <= 0) {
-                $reset_day = $reset_period;
-            }
-            if ($user->expired_at !== null && ($reset_period + 1) * 86400 < $user->expired_at - time()) {
+            if ($impact['has_enough_time']) {
                 if (!$user->update(
                     [
-                        'expired_at' => $user->expired_at - $reset_day * 86400,
+                        'expired_at' => $impact['new_expired_at'],
                         'u' => 0,
                         'd' => 0
                     ]
                 )) {
-                    abort(500, __('Save failed'));
+                    abort(500, '开启周期失败，未扣除套餐时长，请稍后重试。');
                 }
             } else {
-                abort(500, __('You do not have enough time to renew your subscription'));
+                abort(422, '套餐剩余有效期不足，无法提前开启下一个流量周期。');
             }
 
             DB::commit();
@@ -384,6 +375,7 @@ class UserController extends Controller
         $userService = new UserService();
         $user['reset_day'] = $userService->getResetDay($user);
         $user['allow_new_period'] = config('v2board.allow_new_period', 0);
+        $user['new_period_impact'] = $user['allow_new_period'] ? $userService->getNewPeriodImpact($user) : null;
         return response([
             'data' => $user
         ]);

@@ -30,7 +30,7 @@ final class SubscriptionHoppingTest extends TestCase
                 $proxy=Symfony\Component\Yaml\Yaml::parse(Symfony\Component\Yaml\Yaml::dump($proxy));
                 $this->assertSame($ports,$proxy['ports']??null,$site.' '.$class);
                 $this->assertSame((int)explode('-',$ports)[0],$proxy['port']);
-                $this->assertSame('fixture-password',$proxy['password']);
+                $this->assertSame('fixture-password',$proxy[$class === App\Protocols\Stash::class ? 'auth' : 'password']);
                 $this->assertSame('fixture-obfs',$proxy['obfs-password']);
                 $this->assertSame('cert.example.test',$proxy['sni']);
                 $this->assertTrue($proxy['skip-cert-verify']);

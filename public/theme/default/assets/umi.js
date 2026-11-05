@@ -18360,124 +18360,31 @@
     FPmv: function(e, t, n) {
         "use strict";
         n.r(t);
-        var r, o = n("p0pE"), i = n.n(o), a = n("q1tI"), s = n.n(a), c = n("/MKj"), u = n("wd/R"), l = n.n(u), f = n("Y2fQ"), p = n("NfUx"), d = n.n(p);
-        class h extends s.a.Component {
-            constructor() {
-                super(...arguments),
-                this.state = {},
-                this.chatCount = 0
-            }
+        var i = n("q1tI"), o = n.n(i), a = n("/MKj");
+        class TicketConversation extends o.a.Component {
             componentDidMount() {
-                this.chatScroll()
+                this.fetchTicket();
             }
-            componentDidUpdate() {
-                var e, t;
-                this.chatCount !== (null === (e = this.props.ticket) || void 0 === e ? void 0 : e.message.length) && (this.chatCount = null === (t = this.props.ticket) || void 0 === t ? void 0 : t.message.length,
-                this.chatScroll())
+            componentDidUpdate(previous) {
+                if (previous.match.params.ticket_id !== this.props.match.params.ticket_id) this.fetchTicket();
             }
-            chatScroll() {
-                this.refs.chat && this.refs.chat.scrollTo(0, this.refs.chat.scrollHeight)
+            fetchTicket() {
+                this.props.dispatch({type:"ticket/fetchById",id:this.props.match.params.ticket_id});
             }
             render() {
-                var e, t;
-                return s.a.createElement("div", null, s.a.createElement("div", {
-                    className: "block-content-full bg-gray-lighter p-3"
-                }, s.a.createElement("span", {
-                    className: d.a.tag
-                }, null === (e = this.props.ticket) || void 0 === e ? void 0 : e.subject)), s.a.createElement("div", {
-                    className: "bg-white js-chat-messages block-content block-content-full text-wrap-break-word overflow-y-auto ".concat(d.a.content),
-                    ref: "chat"
-                }, null === (t = this.props.ticket) || void 0 === t ? void 0 : t.message.map(e=>{
-                    return e.is_me ? s.a.createElement("div", null, s.a.createElement("div", {
-                        className: "font-size-sm text-muted my-2 text-right"
-                    }, l()(1e3 * e.created_at).format("YYYY/MM/DD HH:mm")), s.a.createElement("div", {
-                        className: "text-right ml-4"
-                    }, s.a.createElement("div", {
-                        className: "d-inline-block bg-gray-lighter px-3 py-2 mb-2 mw-100 rounded text-left"
-                    }, e.message))) : s.a.createElement("div", null, s.a.createElement("div", {
-                        className: "font-size-sm text-muted my-2"
-                    }, l()(1e3 * e.created_at).format("YYYY/MM/DD HH:mm")), s.a.createElement("div", {
-                        className: "mr-4"
-                    }, s.a.createElement("div", {
-                        className: "d-inline-block bg-success-lighter px-3 py-2 mb-2 mw-100 rounded text-left"
-                    }, e.message)))
-                }
-                )), s.a.createElement("div", {
-                    className: "js-chat-form block-content p-2 bg-body-dark ".concat(d.a.input)
-                }, s.a.createElement("input", {
-                    onKeyDown: e=>this.props.onKeyDown(e, ()=>{
-                        this.refs.message && (this.refs.message.value = "")
-                    }
-                    ),
-                    ref: "message",
-                    type: "text",
-                    className: "js-chat-input bg-body-dark border-0 form-control form-control-alt",
-                    placeholder: Object(f["formatMessage"])({
-                        id: "\u8f93\u5165\u5185\u5bb9\u56de\u590d\u5de5\u5355..."
-                    }),
-                    onChange: e=>this.props.onChange(e)
-                })))
+                var id = this.props.match.params.ticket_id, ticket = this.props.ticket.ticket || {};
+                if (String(ticket.id) !== String(id)) return o.a.createElement("div", {className:"p-3"}, "\u6b63\u5728\u52a0\u8f7d...");
+                return o.a.createElement("div", {style:{height:"100dvh",display:"flex",flexDirection:"column",overflow:"hidden"}},
+                    o.a.createElement("div", {className:"block-content-full bg-gray-lighter p-3",style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap",flexShrink:0}},
+                        o.a.createElement("strong", null, ticket.subject)),
+                    o.a.createElement("iframe", {
+                        key:id, title:"\u5de5\u5355\u5bf9\u8bdd", src:"/tickets/index.html?v=20261104-3&scope=user&theme=default&id="+encodeURIComponent(id),
+                        style:{display:"block",width:"100%",height:0,flex:"1 1 auto",minHeight:0,border:0},
+                        referrerPolicy:"same-origin"
+                    }));
             }
         }
-        class m extends s.a.Component {
-            componentDidMount() {
-                this.fetchData(),
-                r = (()=>setTimeout(()=>{
-                    this.fetchData(),
-                    "function" === typeof r && r()
-                }
-                , 5e3)),
-                r()
-            }
-            componentWillUnmount() {
-                r = void 0
-            }
-            fetchData() {
-                this.props.dispatch({
-                    type: "ticket/fetchById",
-                    id: this.props.match.params.ticket_id
-                })
-            }
-            reply(e) {
-                this.props.dispatch({
-                    type: "ticket/reply",
-                    id: this.props.match.params.ticket_id,
-                    complete: ()=>e()
-                })
-            }
-            render() {
-                var e = this.props.ticket
-                  , t = e.ticket
-                  , n = e.replyData
-                  , r = e.replyLoading;
-                return s.a.createElement(h, {
-                    ticket: t,
-                    onKeyDown: (e,t)=>{
-                        13 !== e.keyCode || r || this.reply(t)
-                    }
-                    ,
-                    onChange: e=>{
-                        this.props.dispatch({
-                            type: "ticket/setState",
-                            payload: {
-                                replyData: i()({}, n, {
-                                    message: e.target.value
-                                })
-                            }
-                        })
-                    }
-                })
-            }
-        }
-        t["default"] = Object(c["c"])(e=>{
-            var t = e.header
-              , n = e.ticket;
-            return {
-                header: t,
-                ticket: n
-            }
-        }
-        )(m)
+        t["default"] = Object(a["c"])(e=>({ticket:e.ticket}))(TicketConversation)
     },
     FWT3: function(e, t, n) {
         "use strict";
@@ -30920,19 +30827,26 @@
                 })
             }
             newPeriod() {
+                if (this.props.user.newPeriodLoading) return;
                 var e = this.props.user.subscribe
-                  , t = this;
+                  , t = this
+                  , impact = e.new_period_impact
+                  , deduction = impact && impact.has_enough_time
+                      ? "本次扣减套餐时长：" + impact.deduct_days + " 天\n套餐到期日提前至：" + (impact.new_expired_date || new Date(impact.new_expired_at * 1000).toLocaleDateString("zh-CN")) + "\n" +
+                        (impact.next_reset_date ? "下次流量重置日期：" + impact.next_reset_date : impact.next_reset_date === null ? "套餐到期前不再自动重置流量。" : "请刷新页面获取下次流量重置日期。")
+                      : "当前套餐不支持提前开启周期或剩余有效期不足，确认时将再次检查。";
                 c["a"].confirm({
                     maskClosable: !0,
                     title: Object(b["formatMessage"])({
                         id: "\u786e\u5b9a\u5f00\u542f\u4e0b\u4e00\u4e2a\u6d41\u91cf\u5468\u671f\uff1f"
                     }),
-                    content: Object(b["formatMessage"])({
-                        id: "\u70b9\u51fb\u300c\u786e\u5b9a\u300d\u5c06\u4f1a\u6263\u9664\u5f53\u524d\u6d41\u91cf\u5468\u671f\u5269\u4f59\u8ba2\u9605\u65f6\u957f\uff08\u6309\u6708\u91cd\u7f6e\u65f6\u6263\u9664\u672c\u5468\u671f\u5269\u4f59\u8ba2\u9605\u65f6\u957f\uff0c\u6bcf\u6708\u0031\u53f7\u91cd\u7f6e\u65f6\u6263\u9664\u6574\u6708\u65f6\u95f4\u0033\u0030\u5929\uff0c\u5e74\u5468\u671f\u540c\u7406\uff09\uff0c\u7cfb\u7edf\u5c06\u4f1a\u91cd\u7f6e\u60a8\u7684\u5df2\u4f7f\u7528\u6d41\u91cf\u3002"
-                    }),
+                    content: l.a.createElement("div", {style: {whiteSpace: "pre-line"}},
+                        "已用流量须超过80%。\n确认后立即开启下一个流量周期，恢复套餐一个周期的流量额度。\n" + deduction +
+                        "\n当前剩余流量作废，不会结转。操作成功后无法撤销。"),
                     onOk() {
-                        t.props.dispatch({
-                            type: "user/newPeriod"
+                        return t.props.dispatch({
+                            type: "user/newPeriod",
+                            params: impact ? {expected_deduct_days: impact.deduct_days, expected_expired_at: impact.current_expired_at} : {}
                         })
                     },
                     onCancel() {},
@@ -31083,7 +30997,7 @@
                     onClick: ()=>this.resetPackage()
                 }, Object(b["formatMessage"])({
                     id: "\u8d2d\u4e70\u6d41\u91cf\u91cd\u7f6e\u5305"
-                }))), d.allow_new_period && y >= 100 && !Object(p["h"])(d.expired_at) ? l.a.createElement("div", {
+                }))), d.allow_new_period && d.plan_id ? l.a.createElement("div", {
                     className: "mb-4"
                 }, l.a.createElement(i["a"], {
                     type: "primary",
@@ -44879,6 +44793,7 @@
                     })()
                 },
                 newPeriod(e, t) {
+                    var periodConfirmation = e.params || {};
                     return p().mark(function e() {
                         var n, o;
                         return p().wrap(function(e) {
@@ -44895,7 +44810,7 @@
                                     });
                                 case 3:
                                     return e.next = 5,
-                                    Object(a["b"])("/user/newPeriod");
+                                    Object(a["b"])("/user/newPeriod", periodConfirmation);
                                 case 5:
                                     return o = e.sent,
                                     e.next = 8,
@@ -52968,7 +52883,12 @@
             }
             toChat(e) {
                 var t = window.location.origin + window.location.pathname + "#/ticket/" + e;
-                -1 === window.navigator.userAgent.toLowerCase().indexOf("mobile") && -1 === window.navigator.userAgent.toLowerCase().indexOf("ipad") ? window.open(t, "newwindow", "height=600,width=800,top=0,left=0,toolbar=no,menubar=no,scrollbars=no,resizable=no,location=no,status=no") : window.location.href = t
+                if (/mobile|ipad/i.test(window.navigator.userAgent)) { window.location.href = t; return; }
+                var width = Math.min(1120, Math.max(320, window.screen.availWidth - 40)),
+                    height = Math.min(800, Math.max(320, window.screen.availHeight - 100)),
+                    left = (window.screen.availLeft || 0) + Math.max(0, Math.round((window.screen.availWidth - width) / 2)),
+                    top = (window.screen.availTop || 0) + Math.max(0, Math.round((window.screen.availHeight - height - 80) / 2));
+                window.open(t, "newwindow", "height="+height+",width="+width+",top="+top+",left="+left+",toolbar=no,menubar=no,scrollbars=no,resizable=yes,location=no,status=no")
             }
             render() {
                 var e = this.props.ticket

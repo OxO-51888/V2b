@@ -9,11 +9,16 @@ class SingboxOld
     private $servers;
     private $user;
     private $config;
+    private bool $portHopping;
+    private bool $outboundsOnly;
 
     public function __construct($user, $servers, ?array $options = null)
     {
         $this->user = $user;
         $this->servers = $servers;
+        $version = $options['client_version'] ?? null;
+        $this->portHopping = (bool)($options['port_hopping'] ?? ($version !== null && version_compare($version, '1.11.0', '>=')));
+        $this->outboundsOnly = (bool)($options['outbounds_only'] ?? false);
     }
 
     public function handle()
@@ -35,6 +40,7 @@ class SingboxOld
 
     protected function loadConfig()
     {
+        if ($this->outboundsOnly) return ['outbounds' => []];
         $defaultConfig = base_path('resources/rules/default.sing-box.old.json');
         $customConfig = base_path('resources/rules/custom.sing-box.old.json');
         $jsonData = file_exists($customConfig) ? file_get_contents($customConfig) : file_get_contents($defaultConfig);
@@ -340,6 +346,7 @@ class SingboxOld
             $array['password'] = $password;
             $array['tag'] = $server['name'];
             $array['type'] = 'hysteria2';
+            $array = $this->withHysteria2Ports($array, (string)$server['port']);
 
             if (isset($server['obfs'])) {
                 $array['obfs']['type'] = $server['obfs'];
@@ -377,6 +384,20 @@ class SingboxOld
             $array['obfs']['type'] = $server['obfs'];
             $array['obfs']['password'] = $server['obfs_password'];
         }
-        return $array;
+        return $this->withHysteria2Ports($array, (string)$server['port']);
+    }
+
+    private function withHysteria2Ports(array $proxy, string $ports): array
+    {
+        if (!$this->portHopping
+            || (!str_contains($ports, ',') && !str_contains($ports, '-'))) {
+            return $proxy;
+        }
+        $proxy['server_ports'] = array_map(static function (string $port): string {
+            $port = str_replace('-', ':', trim($port));
+            return str_contains($port, ':') ? $port : $port . ':' . $port;
+        }, explode(',', $ports));
+        unset($proxy['server_port']);
+        return $proxy;
     }
 }

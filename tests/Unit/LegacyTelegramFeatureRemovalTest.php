@@ -48,6 +48,7 @@ class LegacyTelegramFeatureRemovalTest extends TestCase
             $t->increments('id'); $t->integer('ticket_id'); $t->integer('user_id'); $t->text('message');
             $t->integer('created_at')->nullable(); $t->integer('updated_at')->nullable();
         });
+        (require base_path('database/migrations/2026_11_04_000001_add_ticket_message_controls.php'))->up();
         $this->member = User::create(['email' => 'member@example.invalid', 'password' => 'fixture-hash',
             'token' => 'fixture-token', 'telegram_id' => 9001, 'plan_id' => 1, 'commission_balance' => 10000]);
         $this->admin = User::create(['email' => 'admin@example.invalid', 'password' => 'fixture-hash',

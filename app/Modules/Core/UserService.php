@@ -144,6 +144,76 @@ class UserService
         return null;
     }
 
+    public function getNewPeriodImpact(User $user): ?array
+    {
+        if (!$user->plan_id || $user->expired_at === null || $user->expired_at <= time()) {
+            return null;
+        }
+        // Reset-day lookup attaches the plan; preview must not mutate the account model.
+        $preview = clone $user;
+        $preview->plan = Plan::find($user->plan_id);
+        if (!$preview->plan) {
+            return null;
+        }
+        $days = $this->getResetDay($preview);
+        $period = $this->getResetPeriod($preview);
+        if ($days === null || !in_array($period, [1, 30, 12, 365], true)) {
+            return null;
+        }
+        if ($period === 1 || $period === 12) {
+            $days = $period = $period === 1 ? 30 : 365;
+        }
+        if ($days <= 0) {
+            $days = $period;
+        }
+        $expires = (int) $user->expired_at - $days * 86400;
+        $enoughTime = ($period + 1) * 86400 < $user->expired_at - time();
+        $method = (int) ($preview->plan->reset_traffic_method ?? config('v2board.reset_traffic_method', 0));
+        return [
+            'deduct_days' => (int) $days,
+            'current_expired_at' => (int) $user->expired_at,
+            'new_expired_at' => $expires,
+            'new_expired_date' => date('Y-m-d', $expires),
+            'next_reset_date' => $enoughTime ? $this->nextResetDate($method, $expires, time()) : null,
+            'has_enough_time' => $enoughTime,
+        ];
+    }
+
+    private function nextResetDate(int $method, int $expires, int $now): ?string
+    {
+        if (!in_array($method, [0, 1, 3, 4], true)) {
+            return null;
+        }
+        $today = (new \DateTimeImmutable('@' . $now))
+            ->setTimezone(new \DateTimeZone(date_default_timezone_get()))->setTime(0, 0);
+        $monthly = $method === 0 || $method === 1;
+        $base = $monthly ? $today->modify('first day of this month') : $today->setDate((int) $today->format('Y'), 1, 1);
+        // Match reset:traffic, including short months and the final 25-day exclusion.
+        // A leap-day anniversary can be eight years away across a non-leap century.
+        for ($offset = 0; $offset < ($monthly ? 2 : 9); $offset++) {
+            $cycle = $base->modify('+' . $offset . ($monthly ? ' months' : ' years'));
+            $year = (int) $cycle->format('Y');
+            $month = $monthly ? (int) $cycle->format('n') : ($method === 3 ? 1 : (int) date('n', $expires));
+            $day = $method === 0 || $method === 3 ? 1 : (int) date('j', $expires);
+            if ($method === 1) {
+                $day = min($day, (int) $cycle->format('t'));
+            }
+            if (!checkdate($month, $day, $year)) {
+                continue;
+            }
+            $candidate = $cycle->setDate($year, $month, $day);
+            $timestamp = $candidate->getTimestamp();
+            if ($timestamp <= $today->getTimestamp() || $timestamp >= $expires) {
+                continue;
+            }
+            if ($method === 1 && $timestamp >= $expires - 2160000) {
+                return null;
+            }
+            return $candidate->format('Y-m-d');
+        }
+        return null;
+    }
+
     public function isAvailable(User $user)
     {
         if (!$user->banned && $user->transfer_enable && ($user->expired_at > time() || $user->expired_at === NULL)) {

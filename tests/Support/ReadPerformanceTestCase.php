@@ -60,6 +60,10 @@ abstract class ReadPerformanceTestCase extends TestCase
         $schema->create('v2_ticket_message', function ($table) {
             $table->increments('id');
             $table->integer('ticket_id'); $table->integer('user_id'); $table->text('message');
+            $table->string('client_request_id', 64)->nullable(); $table->string('request_hash', 64)->nullable();
+            $table->json('attachments')->nullable(); $table->text('original_message')->nullable();
+            $table->unsignedInteger('revision')->default(1); $table->unsignedInteger('edited_at')->nullable();
+            $table->unsignedInteger('deleted_at')->nullable();
         });
         $schema->create('v2_stat_user', function ($table) {
             $table->increments('id'); $table->integer('user_id');

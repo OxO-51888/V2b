@@ -13,7 +13,7 @@
     <script>window.routerBase = "/";</script>
     <script>
         window.settings = {
-            title: '{{$title}}',
+            title: @json($title),
             theme: {
                 sidebar: '{{$theme_sidebar}}',
                 header: '{{$theme_header}}',
@@ -31,6 +31,7 @@
 <body>
 <div id="root"></div>
 <script src="/assets/admin/dashboard-privacy.js?v={{filemtime(public_path('assets/admin/dashboard-privacy.js'))}}"></script>
+<script src="/assets/admin/admin-branding.js?v={{filemtime(public_path('assets/admin/admin-branding.js'))}}"></script>
 <script src="/assets/admin/vendors.async.js?v={{$version}}"></script>
 <script src="/assets/admin/components.async.js?v={{$version}}"></script>
 @if(config('panel_modules.enabled'))

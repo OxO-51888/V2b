@@ -18,14 +18,7 @@ class TicketController extends Controller
             if (!$ticket) {
                 abort(500, '工单不存在');
             }
-            $ticket['message'] = TicketMessage::where('ticket_id', $ticket->id)->get();
-            for ($i = 0; $i < count($ticket['message']); $i++) {
-                if ($ticket['message'][$i]['user_id'] !== $ticket->user_id) {
-                    $ticket['message'][$i]['is_me'] = true;
-                } else {
-                    $ticket['message'][$i]['is_me'] = false;
-                }
-            }
+            $ticket['message'] = (new \App\Modules\Support\TicketMessageService())->present($ticket, (int)$request->user['id'], true);
             return response([
                 'data' => $ticket
             ]);
@@ -50,14 +43,14 @@ class TicketController extends Controller
         if (empty($request->input('id'))) {
             abort(500, '参数错误');
         }
-        if (empty($request->input('message'))) {
-            abort(500, '消息不能为空');
-        }
+        $data = (new \App\Modules\Support\TicketMessageService())->input($request);
         $ticketService = new TicketService();
         $ticketService->replyByAdmin(
             $request->input('id'),
-            $request->input('message'),
-            $request->user['id']
+            $data['message'],
+            $request->user['id'],
+            $data['client_request_id'] ?? null,
+            $data['images']
         );
         return response([
             'data' => true

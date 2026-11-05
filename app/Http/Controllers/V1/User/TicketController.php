@@ -26,14 +26,7 @@ class TicketController extends Controller
                 ->where('user_id', $userId)
                 ->firstOrFail();
 
-            $ticket['message'] = TicketMessage::where('ticket_id', $ticket->id)->get();
-            for ($i = 0; $i < count($ticket['message']); $i++) {
-                if ($ticket['message'][$i]['user_id'] !== $ticket->user_id) {
-                    $ticket['message'][$i]['is_me'] = false;
-                } else {
-                    $ticket['message'][$i]['is_me'] = true;
-                }
-            }
+            $ticket['message'] = (new \App\Modules\Support\TicketMessageService())->present($ticket, (int)$userId, false);
 
             return response(['data' => $ticket]);
 
@@ -105,32 +98,16 @@ class TicketController extends Controller
         if (empty($request->input('id'))) {
             abort(500, __('Invalid parameter'));
         }
-        if (empty($request->input('message'))) {
-            abort(500, __('Message cannot be empty'));
-        }
+        $data = (new \App\Modules\Support\TicketMessageService())->input($request);
         $ticket = Ticket::where('id', $request->input('id'))
             ->where('user_id', $request->user['id'])
             ->first();
         if (!$ticket) {
             abort(500, __('Ticket does not exist'));
         }
-        if ($ticket->status) {
-            abort(500, __('The ticket is closed and cannot be replied'));
-        }
-        if ($request->user['id'] == $this->getLastMessage($ticket->id)->user_id) {
-            abort(500, __('Please wait for the technical enginneer to reply'));
-        }
         $ticketService = new TicketService();
-        if (
-			!$ticketService->reply(
-				$ticket,
-				$request->input('message'),
-				$request->user['id']
-			)
-		) {
-            abort(500, __('Ticket reply failed'));
-        }
-        $this->scheduleAiAutoReply($ticket, $request->input('message'), 'user_reply');
+        $message = $ticketService->reply($ticket, $data['message'], $request->user['id'], $data['client_request_id'] ?? null, $data['images']);
+        if ($message->wasRecentlyCreated && $data['message'] !== '') $this->scheduleAiAutoReply($ticket, $data['message'], 'user_reply');
         return response([
             'data' => true
         ]);

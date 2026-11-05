@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="referrer" content="same-origin">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>工单对话</title>
+  <link rel="stylesheet" href="chat.css?v=20261104-3">
+  <script src="/community/lucide.min.js" defer></script>
+  <script src="chat.js?v=20261104-3" defer></script>
+</head>
+<body>
+<main class="ticket-chat">
+  <div id="error" class="error" role="alert"></div>
+  <section id="messages" class="messages" aria-label="工单消息" tabindex="0"><div id="list"></div></section>
+  <button id="latest" class="latest" hidden>查看新消息</button>
+  <section class="composer" aria-label="发送回复">
+    <div id="editing" class="editing" hidden><span>编辑消息</span><button id="cancel-edit" class="icon-button" title="取消编辑" aria-label="取消编辑"><i data-lucide="x"></i></button></div>
+    <div id="attachments" class="attachments"></div>
+    <textarea id="message" aria-label="回复内容" placeholder="输入回复内容…" maxlength="2000" rows="2" disabled></textarea>
+    <div class="compose-tools">
+      <button id="attach" class="icon-button" title="添加图片" aria-label="添加图片" disabled><i data-lucide="image-plus"></i></button>
+      <input id="file" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+      <span id="count">0 / 2000</span>
+      <button id="send" class="send" disabled><i data-lucide="send"></i><span>发送</span></button>
+    </div>
+    <div id="failed" class="failed" hidden><span>发送结果未确认，草稿已保留</span><button id="retry" type="button">重试发送</button><button id="discard" type="button">取消重试</button></div>
+  </section>
+</main>
+<dialog id="viewer" aria-label="图片预览"><header><span>图片预览</span><button id="close-viewer" class="icon-button" title="关闭图片" aria-label="关闭图片"><i data-lucide="x"></i></button></header><div id="viewer-stage"><img id="full-image" alt="工单图片"></div></dialog>
+<dialog id="confirm-delete" aria-labelledby="delete-title"><h2 id="delete-title">删除这条消息？</h2><p>删除后，对方将无法查看这条消息和图片。</p><div class="dialog-actions"><button id="cancel-delete" type="button">取消</button><button id="accept-delete" class="danger" type="button">删除</button></div></dialog>
+</body>
+</html>
