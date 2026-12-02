@@ -35,7 +35,14 @@ class Shadowrocket
                 $uri .= Helper::buildUri($this->user['uuid'], $server);
             }
         }
-        return base64_encode($uri);
+        $title = trim(preg_replace('/[\x00-\x1F\x7F]/u', ' ', (string) config('v2board.app_name', 'V2Board')) ?? '');
+        $title = $title !== '' ? $title : 'V2Board';
+        $filename = rawurlencode($title);
+
+        return response(base64_encode($uri), 200, [
+            'Profile-Title' => 'base64:' . base64_encode($title),
+            'Content-Disposition' => 'attachment; filename="' . $filename . '"; filename*=UTF-8\'\'' . $filename,
+        ]);
     }
 
     public static function buildVmess($uuid, $server)

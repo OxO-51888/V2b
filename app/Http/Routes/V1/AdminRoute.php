@@ -151,7 +151,6 @@ class AdminRoute
             $router->get('/ticket/conversation', 'V1\\Admin\\TicketMessageController@conversation');
             $router->post('/ticket/message/edit', 'V1\\Admin\\TicketMessageController@edit');
             $router->post('/ticket/message/delete', 'V1\\Admin\\TicketMessageController@remove');
-            $router->get('/ticket/message/image', 'V1\\Admin\\TicketMessageController@image');
             $router->post('/ticket/ai/draft', 'V1\\Admin\\TicketController@aiDraft');
             $router->post('/ticket/close', 'V1\\Admin\\TicketController@close');
             // Coupon

@@ -302,3 +302,16 @@ body[data-theme="nini"] .community-resources .publish-card .publish-content>p{co
 .message{contain:layout style}
 .chat-app>.unread{position:static;inset:auto;transform:none;align-self:center;flex:0 0 auto;margin:6px 12px;max-width:calc(100% - 24px)}
 body[data-theme="default"] .message.moderator-message>.message-body{padding-bottom:8px}
+
+.pinned-bar{display:flex;align-items:center;gap:8px;flex:0 0 auto;min-width:0;max-width:100%;padding:8px 20px;border-bottom:1px solid #f0ccde;background:#fde8f1;color:#813c5a}
+.pinned-bar[hidden]{display:none!important}
+.pinned-link{display:flex;align-items:center;gap:12px;flex:1;min-width:0;max-width:100%;border:0;border-left:3px solid #cf6593;border-radius:0;background:transparent;padding:4px 10px;color:inherit;text-align:left;cursor:pointer}
+.pinned-link>svg{width:18px;height:18px;flex:none;color:#b74777}
+.pinned-copy{display:flex;flex-direction:column;gap:3px;min-width:0;line-height:1.4}
+.pinned-copy strong{font-size:13px;font-weight:600;letter-spacing:0}
+.pinned-copy>span{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;letter-spacing:0}
+.pinned-bar>.icon-button{flex:0 0 34px;width:34px;height:34px}
+.pinned-link:focus-visible{outline:2px solid #c85789;outline-offset:2px}
+.pin-highlight .message-body{outline:2px solid #999;outline-offset:4px;border-radius:8px}
+@media(max-width:600px){.pinned-bar{padding:7px 10px}.pinned-link{gap:8px;padding:4px 8px}}
+body[data-theme="nini"] .pinned-bar{background:#fce6ef;border-bottom-color:#f0cbdb;color:#813c5a}

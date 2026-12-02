@@ -46,7 +46,6 @@ class UserRoute
             $router->get('/ticket/conversation', 'V1\\TicketMessageController@conversation');
             $router->post('/ticket/message/edit', 'V1\\TicketMessageController@edit');
             $router->post('/ticket/message/delete', 'V1\\TicketMessageController@remove');
-            $router->get('/ticket/message/image', 'V1\\TicketMessageController@image');
             $router->post('/ticket/reply', 'V1\\User\\TicketController@reply');
             $router->post('/ticket/close', 'V1\\User\\TicketController@close');
             $router->post('/ticket/save', 'V1\\User\\TicketController@save');

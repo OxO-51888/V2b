@@ -49,8 +49,7 @@ class TicketController extends Controller
             $request->input('id'),
             $data['message'],
             $request->user['id'],
-            $data['client_request_id'] ?? null,
-            $data['images']
+            $data['client_request_id'] ?? null
         );
         return response([
             'data' => true

@@ -12,7 +12,6 @@ class CommunityController extends Controller
     public function handle(Request $request, string $action, CommunityService $community)
     {
         $user = $community->authenticate($request);
-        abort_if($action === 'mute' && !(int)$user->is_admin && !(int)$user->is_staff, 403);
         $key = 'community:' . $user->id . ':' . (in_array($action, ['post', 'upload'], true) ? 'write' : 'read');
         $limit = in_array($action, ['post', 'upload'], true) ? 20 : 100;
         abort_if(RateLimiter::tooManyAttempts($key, $limit), 429, '操作过于频繁，请稍后再试');

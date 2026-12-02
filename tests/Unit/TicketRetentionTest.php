@@ -51,7 +51,12 @@ class TicketRetentionTest extends TestCase
 
     private function removeFixture(string $path): void
     {
-        if (is_link($path) || is_file($path)) { unlink($path); return; }
+        if (is_link($path)) {
+            if (PHP_OS_FAMILY === 'Windows' && is_dir($path)) rmdir($path);
+            else unlink($path);
+            return;
+        }
+        if (is_file($path)) { unlink($path); return; }
         foreach (new \DirectoryIterator($path) as $item) if (!$item->isDot()) $this->removeFixture($item->getPathname());
         rmdir($path);
     }

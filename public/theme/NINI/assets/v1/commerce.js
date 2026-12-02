@@ -339,7 +339,7 @@
       return;
     }
     var samePlan = activePlan() && String(activePlan().id) === String(plan.id);
-    if (samePlan && !renewal) { if (N.revealMobileDetail) N.revealMobileDetail('plan'); return; }
+    if (samePlan && !renewal) { if (N.revealDetail) N.revealDetail('plan'); else if (N.revealMobileDetail) N.revealMobileDetail('plan'); return; }
     var period = samePlan && available.indexOf(M.period) >= 0 ? M.period : available[0];
     var changed = !samePlan || M.period !== period;
     var inserted = !M.plan.list.some(function (item) { return String(item.id) === String(plan.id); });
@@ -363,7 +363,7 @@
       });
       purchase.outerHTML = planPurchase(plan);
     }
-    if (renewal && N.revealDetail) N.revealDetail('plan');
+    if (N.revealDetail) N.revealDetail('plan');
     else if (N.revealMobileDetail) N.revealMobileDetail('plan');
   }
   registerAction('commerce-plan-select', function (el) {

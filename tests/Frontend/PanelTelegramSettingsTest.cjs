@@ -17,7 +17,7 @@ function nodes(tree) {
     return [tree, ...(tree.children || []).flatMap(nodes)];
 }
 function tab(integrated) {
-    const marker = bundle.indexOf('tab: "Telegram",');
+    const marker = bundle.indexOf('tab: "TG\u673a\u5668\u4eba",');
     assert.ok(marker > 0);
     const start = bundle.lastIndexOf('f.a.createElement(s["a"].TabPane, {', marker);
     const next = bundle.indexOf('tab: "APP",', marker);

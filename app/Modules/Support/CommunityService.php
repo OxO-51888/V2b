@@ -96,7 +96,7 @@ class CommunityService
             }
             $code = isset($result['error']) && is_string($result['error']) ? $result['error'] : '';
             abort(in_array($status, [403, 404, 409, 413, 422, 429], true) ? $status : 503,
-                ['muted' => '当前已被禁言', 'rate_limited' => '发送过于频繁，请稍后再试', 'invalid_input' => '消息或图片格式不正确',
+                ['muted' => '全群禁言中，仅管理员可发言', 'rate_limited' => '发送过于频繁，请稍后再试', 'invalid_input' => '消息或图片格式不正确',
                  'not_found' => '消息或图片不存在', 'forbidden' => '无权执行此操作', 'conflict' => '请刷新后重试'][$code] ?? '群聊暂时不可用');
         }
         return $result;
@@ -107,8 +107,8 @@ class CommunityService
         // Never log request bodies, identities, URLs, signatures, or exception text.
         // Diagnostic failures must not replace the original public response.
         try {
-            $actions = ['bootstrap', 'history', 'post', 'read', 'delete', 'mute', 'upload', 'file',
-                'member', 'muted_members', 'events', 'edit', 'identity'];
+            $actions = ['bootstrap', 'history', 'post', 'read', 'delete', 'room_mute', 'upload', 'file',
+                'member', 'events', 'edit', 'identity', 'pin'];
             $action = in_array($action, $actions, true) ? $action : 'unknown';
             $stage = in_array($stage, ['connect', 'response', 'image', 'upstream', 'identity'], true) ? $stage : 'unknown';
             $reason = match (true) {
@@ -336,24 +336,27 @@ class CommunityService
     {
         $rules = [
             'bootstrap' => [],
-            'history' => ['before' => 'nullable|regex:/^[a-z0-9]{26}$/'],
+            'history' => ['before' => 'nullable|regex:/^[a-z0-9]{26}$/D', 'around' => 'nullable|regex:/^[a-z0-9]{26}$/D'],
             'post' => ['message' => 'nullable|string|max:2000', 'root_id' => 'nullable|regex:/^[a-z0-9]{26}$/',
                 'file_ids' => 'nullable|array|max:2', 'file_ids.*' => 'regex:/^[a-z0-9]{26}$/', 'client_id' => 'required|uuid'],
             'read' => [],
             'delete' => ['post_id' => 'required|regex:/^[a-z0-9]{26}$/'],
-            'mute' => ['target_id' => 'required|regex:/^[a-z0-9]{26}$/', 'muted' => 'required|boolean'],
             'upload' => $console ? ['image_data' => 'required|string|max:4194304']
                 : ['image' => 'required|file|mimetypes:image/png,image/jpeg,image/webp|max:3072'],
             'file' => ['file_id' => 'required|regex:/^[a-z0-9]{26}$/'],
         ];
         if ($console) {
+            $rules['room_mute'] = ['room_muted' => 'required|boolean'];
+            $rules['pin'] = ['post_id' => 'required|regex:/^[a-z0-9]{26}$/D', 'pinned' => 'required|boolean'];
             $rules['edit'] = ['post_id' => 'required|regex:/^[a-z0-9]{26}$/D', 'message' => 'present|nullable|string|max:2000'];
             $rules['events'] = ['cursor' => 'nullable|string|max:53|regex:/^[a-f0-9]{32}:[0-9]{1,20}$/D'];
             $rules['account'] = ['target_id' => 'required|regex:/^[a-z0-9]{26}$/'];
-            $rules['muted_members'] = ['after' => 'nullable|regex:/^[a-z0-9]{26}$/'];
         }
         abort_unless(isset($rules[$action]), 404);
         $data = $request->validate($rules[$action]);
+        if ($action === 'room_mute') $data['room_muted'] = (bool)$data['room_muted'];
+        if ($action === 'pin') $data['pinned'] = (bool)$data['pinned'];
+        if ($action === 'history') abort_if(!empty($data['before']) && !empty($data['around']), 422, '消息定位参数不正确');
         if ($action === 'edit') {
             // The chat service checks authorship and whether existing images permit empty text.
             $data['message'] = (string)($data['message'] ?? '');

@@ -9,6 +9,9 @@ use Illuminate\Http\Request;
 class PanelProxy
 {
     private $http;
+    // Each site has a private loopback API listener. Never resolve a website domain.
+    private const INTERNAL_PORTS = ['panel_01' => 18581, 'panel_02' => 18582, 'panel_03' => 18583,
+        'panel_04' => 18584, 'panel_05' => 18585, 'panel_06' => 18586];
     private const GET = ['/user/getSubscribe', '/user/plan/fetch', '/user/info', '/user/server/fetch',
         '/user/order/fetch', '/user/comm/config', '/user/order/detail', '/user/order/getPaymentMethod',
         '/user/order/check', '/user/ticket/fetch', '/user/stat/getTrafficLog', '/user/client/state'];
@@ -52,21 +55,29 @@ class PanelProxy
 
     private function send(string $method, string $endpoint, array $panel, string $authorization, array $query = [], ?array $payload = null, bool $preserveObjects = false): array
     {
-        $base = rtrim($panel['panelUrl'], '/');
-        $url = parse_url($base);
-        if (($url['scheme'] ?? '') !== 'https' || isset($url['user']) || isset($url['pass']) || isset($url['query']) || !empty($url['path'])) {
+        $panelId = $panel['id'] ?? '';
+        if (!isset(self::INTERNAL_PORTS[$panelId]) || $panelId !== config('panel_modules.gateway.panel_id')) {
             $this->fail('PANEL_GATEWAY_NOT_CONFIGURED', 503);
         }
+        $base = 'http://127.0.0.1:' . self::INTERNAL_PORTS[$panelId];
+        // Preserve public URL generation (payment callbacks, return links) only.
+        // The connection target stays numeric loopback and never resolves this Host.
+        $public = parse_url($panel['panelUrl'] ?? '');
+        if (($public['scheme'] ?? '') !== 'https' || empty($public['host']) || isset($public['user'])
+            || isset($public['pass']) || isset($public['query']) || isset($public['fragment']) || !empty($public['path'])) {
+            $this->fail('PANEL_GATEWAY_NOT_CONFIGURED', 503);
+        }
+        $publicHost = $public['host'] . (isset($public['port']) ? ':' . $public['port'] : '');
         $sign = $panel['apiSign'] ?? [];
         if (empty($sign['clientId']) || empty($sign['clientVersion']) || empty($sign['signSecret'])) $this->fail('PANEL_GATEWAY_NOT_CONFIGURED', 503);
         $path = '/api/v1' . $endpoint;
         $time = (string) time(); $nonce = bin2hex(random_bytes(16));
-        $headers = ['Accept' => 'application/json', 'User-Agent' => 'AppGateAuthGateway/' . $sign['clientVersion'],
+        $headers = ['Host' => $publicHost, 'Accept' => 'application/json', 'User-Agent' => 'AppGateAuthGateway/' . $sign['clientVersion'],
             'X-Xiao-Client' => $sign['clientId'], 'X-Xiao-Version' => $sign['clientVersion'], 'X-Xiao-Timestamp' => $time,
             'X-Xiao-Nonce' => $nonce, 'X-Xiao-Sign' => hash_hmac('sha256', implode("\n", [$method, $path, $time, $nonce, $sign['clientId'], $sign['clientVersion']]), $sign['signSecret'])];
         if ($authorization !== '') $headers['Authorization'] = $authorization;
         $options = ['headers' => $headers, 'query' => $query, 'connect_timeout' => 3, 'timeout' => 30,
-            'allow_redirects' => false, 'http_errors' => false];
+            'allow_redirects' => false, 'http_errors' => false, 'proxy' => ''];
         if ($payload !== null) $options['json'] = $payload;
         try { $response = $this->http->request($method, $base . $path, $options); }
         catch (\Throwable $e) { $this->fail('PANEL_GATEWAY_FAILED', 502); }

@@ -5,7 +5,6 @@ namespace Tests\Unit;
 use App\Models\Ticket;
 use App\Models\TicketMessage;
 use App\Models\User;
-use App\Modules\Support\TicketImageService;
 use App\Modules\Support\TicketMessageService;
 use App\Modules\Support\TicketService;
 use App\Services\AuthService;
@@ -149,12 +148,46 @@ class TicketMessageControlsTest extends TestCase
         $this->postJson($this->url('message/delete'),$payload,$headers)->assertOk();
         foreach (['fetch','conversation'] as $action) {
             $response=$this->getJson($this->url($action).'?id='.$this->ticket->id,$headers)->assertOk();
-            $response->assertJsonPath('data.message.0.message','');
+            $response->assertJsonPath('data.message',[]);
             $this->assertStringNotContainsString('Original',$response->getContent());
             $this->assertStringNotContainsString('Edited',$response->getContent());
             $this->assertStringNotContainsString('request_hash',$response->getContent());
             $this->assertStringNotContainsString('original_message',$response->getContent());
         }
+        $this->assertSame(1,TicketMessage::count());
+        $this->assertSame('Edited',$message->fresh()->message);
+        $this->assertNotNull($message->fresh()->deleted_at);
+    }
+
+    public function testEveryRoleOmitsDeletedMessagesInBothHistoryEndpoints(): void
+    {
+        $service=new TicketMessageService();
+        $deleted=$this->message($this->member,'Deleted question');
+        $reply=$this->message($this->admin,'Visible reply');
+        $removedReply=$this->message($this->staff,'Deleted reply');
+        $question=$this->message($this->member,'Visible question');
+        $service->change($this->ticket->id,$deleted->id,$this->member->id,false,1,null);
+        $service->change($this->ticket->id,$removedReply->id,$this->staff->id,true,1,null);
+        foreach (['user'=>$this->member,'staff'=>$this->staff,'admin'=>$this->admin] as $scope=>$actor) {
+            foreach (['fetch','conversation'] as $action) {
+                $response=$this->getJson($this->url($action,$scope).'?id='.$this->ticket->id,$this->headers($actor))->assertOk();
+                $this->assertSame([$reply->id,$question->id],array_column($response->json('data.message'),'id'));
+                $this->assertStringNotContainsString('Deleted',$response->getContent());
+            }
+        }
+        $this->getJson($this->url('conversation').'?id='.$this->ticket->id,$this->headers($this->member))
+            ->assertOk()->assertJsonPath('data.can_reply',false);
+        $service->change($this->ticket->id,$question->id,$this->member->id,false,1,null);
+        $this->getJson($this->url('conversation').'?id='.$this->ticket->id,$this->headers($this->member))
+            ->assertOk()->assertJsonPath('data.can_reply',true)->assertJsonCount(1,'data.message');
+        $service->change($this->ticket->id,$reply->id,$this->admin->id,true,1,null);
+        foreach (['user'=>$this->member,'staff'=>$this->staff,'admin'=>$this->admin] as $scope=>$actor) {
+            foreach (['fetch','conversation'] as $action) {
+                $this->getJson($this->url($action,$scope).'?id='.$this->ticket->id,$this->headers($actor))
+                    ->assertOk()->assertJsonPath('data.message',[]);
+            }
+        }
+        $this->assertSame(4,TicketMessage::count());
     }
 
     public function testStaffCannotEditOtherAuthorsOrMoveMessagesBetweenTickets(): void
@@ -169,25 +202,27 @@ class TicketMessageControlsTest extends TestCase
         $this->postJson($this->url('message/delete','admin'),$payload,$this->headers($this->admin))->assertNotFound();
     }
 
-    public function testImagesAreNormalizedPrivateAndUnreachableAfterDeletion(): void
+    public function testOldImageLinksCannotRevealHistoricalFiles(): void
     {
-        $file=UploadedFile::fake()->image('photo.png',120,80);
-        file_put_contents($file->getRealPath(),"\n<script>not-an-image</script>",FILE_APPEND);
-        $message=(new TicketMessageService())->send($this->ticket->id,$this->member->id,false,'',str_repeat('e',32),[$file]);
-        $image=$message->attachments[0];
-        $path=(new TicketImageService())->path($this->ticket->id,$image['id']);
-        $this->assertStringNotContainsString('<script>',file_get_contents($path));
-        $url=$this->url('message/image').'?'.http_build_query(['id'=>$this->ticket->id,'message_id'=>$message->id,'image_id'=>$image['id']]);
-        $response=$this->get($url,$this->headers($this->member))->assertOk()->assertHeader('Content-Type','image/png');
-        $this->assertStringContainsString('no-store',$response->headers->get('Cache-Control'));
-        $this->get($url,$this->headers($this->other))->assertNotFound();
-        $this->get($url)->assertForbidden();
-        (new TicketMessageService())->change($this->ticket->id,$message->id,$this->member->id,false,1,null);
-        $this->get($url,$this->headers($this->member))->assertNotFound();
+        $message = $this->message($this->member, '');
+        $id = str_repeat('a', 32);
+        $message->update(['attachments' => [['id' => $id, 'mime' => 'image/png']]]);
+        $query = '?'.http_build_query(['id'=>$this->ticket->id,'message_id'=>$message->id,'image_id'=>$id]);
+        foreach (['user'=>$this->member,'staff'=>$this->staff,'admin'=>$this->admin] as $scope=>$user) {
+            $this->assertFalse(collect(app('router')->getRoutes())->contains(fn($route) => str_ends_with($route->uri(), '/ticket/message/image')));
+            $this->getJson($this->url('message/image',$scope).$query,$this->headers($user))->assertNotFound();
+            $this->getJson($this->url('conversation',$scope).'?id='.$this->ticket->id,$this->headers($user))
+                ->assertOk()->assertJsonPath('data.message.0.attachments',[])->assertJsonPath('data.message.0.message','图片已移除');
+        }
     }
 
     public function testInvalidAttachmentsAreRejectedWithoutDatabaseOrFileWrites(): void
     {
+        foreach (['user'=>$this->member,'staff'=>$this->staff,'admin'=>$this->admin] as $scope=>$actor) {
+            $this->postJson($this->url('reply',$scope),['id'=>$this->ticket->id,'message'=>''], $this->headers($actor))->assertStatus(422);
+            $this->post($this->url('reply',$scope),['id'=>$this->ticket->id,'message'=>'Has image',
+                'images'=>[UploadedFile::fake()->image('valid.png')]],$this->headers($actor))->assertStatus(422);
+        }
         foreach ([
             [UploadedFile::fake()->createWithContent('x.png','<svg onload="alert(1)"></svg>')],
             [UploadedFile::fake()->create('large.png',5121,'image/png')],
@@ -225,7 +260,7 @@ class TicketMessageControlsTest extends TestCase
         $this->assertFalse($method->invoke(new TicketService(),$this->ticket,$message->id,$this->admin->id,'Outdated draft',1));
         (new TicketMessageService())->change($this->ticket->id,$message->id,$this->member->id,false,2,null);
         $this->assertFalse((new TicketService())->autoReplyByAi($this->ticket));
-        $picture=(new TicketMessageService())->send($this->ticket->id,$this->member->id,false,'Look at image',null,[UploadedFile::fake()->image('x.jpg')]);
+        $this->message($this->member,'Look at image')->update(['attachments'=>[['id'=>str_repeat('a',32)]]]);
         $this->assertFalse((new TicketService())->autoReplyByAi($this->ticket));
         $this->assertSame(2,TicketMessage::count());
     }

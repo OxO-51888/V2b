@@ -364,7 +364,7 @@
   N.onAccountReset(()=>{clearTimeout(prefetchTimer);prefetchLink=null;});
   N.actions.refresh=N.refresh;N.actions.menu=()=>setMobileMenu(!root.classList.contains('menu-open'));N.actions['close-menu']=()=>setMobileMenu(false,true);N.actions.logout=()=>N.confirm('退出登录','确定退出当前账户？',N.authExpired);N.actions['account-menu']=()=>N.modal('账户设置',`<div class="stack"><a class="button secondary" href="#/profile" data-action="account-profile">${N.icon('user')}个人中心</a>${N.button(N.icon('logout')+'退出登录','logout','','secondary')}</div>`);N.actions['account-profile']=()=>{N.closeModal();N.go('profile');};
   N.actions.notices=async()=>{const res=await N.api.get('/user/notice/fetch',{current:1,pageSize:20});N.modal('站点公告',N.list(res).map(item=>`<article class="article"><h3>${N.e(item.title)}</h3><small>${N.date(item.created_at)}</small>${N.rich(item.content,true)}</article>`).join('')||N.empty('暂无公告')).classList.add('notice-modal');};
-  N.actions['copy-sub']=()=>N.copy(S.sub.subscribe_url);
+  N.actions['copy-sub']=()=>N.copy(N.subscriptionQrURL());
   // Six HY2-capable clients per platform, shared by dashboard and modal.
   N.clients = [
     {id:'hiddify',label:'Hiddify',icon:'Hiddify',flag:'hiddify',scheme:'hiddify'},
@@ -411,7 +411,7 @@
     const url=clientFlagURL(source,client.flag);if(!url)return '';
     const title=String(settings.title||'订阅'), name=encodeURIComponent(title), encoded=encodeURIComponent(url), endpoint=clientImportEndpoints[client.scheme];
     switch(client.scheme){
-      case 'copy':return url;
+      case 'copy':return url+'#'+name;
       case 'hiddify':return `${endpoint}${url}#${name}`;
       case 'sing-box':return `${endpoint}url=${encoded}#${name}`;
       // v2rayNG decodes both the query parameter and its value before importing.
@@ -441,7 +441,13 @@
     document.querySelectorAll('[data-client-picker]')[index]?.querySelector(`[data-platform="${N.clientPlatform}"]`)?.focus({preventScroll:true});
   };
   N.actions['client-guide']=()=>{N.closeModal();N.go('knowledge');};
-  N.actions['subscription-qr']=()=>{const url=S.sub.subscribe_url;if(!clientSubscriptionURL())return N.toast('暂无可用订阅，请先购买订阅');const modal=N.modal('订阅二维码','<p class="muted">使用客户端扫描二维码添加订阅。</p><div class="subscription-qr"></div>');N.qr(url,modal.querySelector('.subscription-qr'));};
+  N.subscriptionQrURL=()=>{
+    const url=String(S.sub.subscribe_url||'').trim();
+    if(!clientSubscriptionURL())return '';
+    const name=String(settings.title||'').trim()||'订阅';
+    return url.split('#',1)[0]+'#'+encodeURIComponent(name);
+  };
+  N.actions['subscription-qr']=()=>{const url=N.subscriptionQrURL();if(!url)return N.toast('暂无可用订阅，请先购买订阅');const modal=N.modal('订阅二维码','<p class="muted">使用客户端扫描二维码添加订阅。</p><div class="subscription-qr"></div>');N.qr(url,modal.querySelector('.subscription-qr'));};
   N.actions['import-sub']=()=>{if(!clientSubscriptionURL())return N.toast('暂无可用订阅，请先购买订阅');N.modal('一键订阅',`<p class="muted">选择设备系统，点击已安装的客户端导入订阅。</p>${N.clientPicker()}`);};
   N.actions['new-period']=()=>{
     const impact=S.sub.new_period_impact;

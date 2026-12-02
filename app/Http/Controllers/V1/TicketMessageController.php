@@ -41,11 +41,4 @@ class TicketMessageController extends Controller
         return response()->json(['data' => true]);
     }
 
-    public function image(Request $request)
-    {
-        $data = $request->validate(['id' => ['required', 'integer', 'min:1'], 'message_id' => ['required', 'integer', 'min:1'],
-            'image_id' => ['required', 'string', 'regex:/\A[a-f0-9]{32}\z/D']]);
-        return (new TicketMessageService())->image((int)$data['id'], (int)$data['message_id'], $data['image_id'],
-            (int)$request->user['id'], $this->staff);
-    }
 }

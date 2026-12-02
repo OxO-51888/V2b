@@ -15,7 +15,6 @@ class StaffRoute
             $router->get('/ticket/conversation', 'V1\\Admin\\TicketMessageController@conversation');
             $router->post('/ticket/message/edit', 'V1\\Admin\\TicketMessageController@edit');
             $router->post('/ticket/message/delete', 'V1\\Admin\\TicketMessageController@remove');
-            $router->get('/ticket/message/image', 'V1\\Admin\\TicketMessageController@image');
             $router->get ('/ticket/fetch', 'V1\\Staff\\TicketController@fetch');
             $router->post('/ticket/reply', 'V1\\Staff\\TicketController@reply');
             $router->post('/ticket/close', 'V1\\Staff\\TicketController@close');

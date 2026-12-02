@@ -1034,54 +1034,88 @@
                 super(e),
                 this.state = {}
             }
+            subscriptionQrURL() {
+                const url = String(this.props.subscribeUrl || "").trim();
+                if (!/^https?:\/\//i.test(url)) return "";
+                const name = String(window.settings.title || "").trim() || "\u8ba2\u9605";
+                return url.split("#", 1)[0] + "#" + encodeURIComponent(name);
+            }
+            subscriptionClients() {
+                const clients = [
+                    {id:'hiddify',label:'Hiddify',icon:'Hiddify',flag:'hiddify',scheme:'hiddify'},
+                    {id:'sing-box',label:'sing-box',icon:'Sing-box',flag:'sing-box',scheme:'sing-box'},
+                    {id:'v2rayn',label:'v2rayN',icon:'v2rayN',flag:'v2rayn',scheme:'copy'},
+                    {id:'shadowrocket',label:'Shadowrocket',icon:'Shadowrocket',flag:'shadowrocket',scheme:'shadowrocket'},
+                    {id:'surge',label:'Surge',icon:'Surge',flag:'surge',scheme:'surge'},
+                    {id:'stash',label:'Stash',icon:'Stash',flag:'stash',scheme:'stash'},
+                    {id:'loon',label:'Loon',icon:'Loon',flag:'loon',scheme:'loon'},
+                    {id:'v2rayng',label:'v2rayNG',icon:'v2rayNG',flag:'v2rayng',scheme:'v2rayng'},
+                    {id:'nekobox',label:'NekoBox',icon:'NekoBox',flag:'meta',scheme:'clash'},
+                    {id:'surfboard',label:'Surfboard',icon:'Surfboard',flag:'surfboard',scheme:'surfboard'},
+                    {id:'clash-android',label:'Clash Meta',icon:'ClashMetaForAndroid',flag:'meta',scheme:'clash'},
+                    {id:'clash-verge',label:'Clash Verge Rev',icon:'ClashVerge',flag:'verge',scheme:'clash'},
+                    {id:'clash-party',label:'Clash Party',icon:'ClashParty',flag:'meta',scheme:'mihomo'},
+                    {id:'clash-nyanpasu',label:'Clash Nyanpasu',icon:'ClashNyanpasu',flag:'nyanpasu',scheme:'clash'}
+                ];
+                const platforms = {
+                    windows:['clash-verge','v2rayn','hiddify','clash-party','clash-nyanpasu','sing-box'],
+                    android:['clash-android','v2rayng','hiddify','sing-box','nekobox','surfboard'],
+                    ios:['shadowrocket','stash','surge','loon','hiddify','sing-box'],
+                    macos:['clash-verge','surge','stash','hiddify','clash-party','sing-box'],
+                    linux:['clash-verge','v2rayn','hiddify','clash-party','clash-nyanpasu','sing-box']
+                };
+                const ua = navigator.userAgent || '';
+                const platform = /iPhone|iPad|iPod/i.test(ua)||(/Mac/i.test(ua)&&navigator.maxTouchPoints>2)?'ios':/Android/i.test(ua)?'android':/Macintosh|Mac OS X/i.test(ua)?'macos':/Windows/i.test(ua)?'windows':/Linux|X11/i.test(ua)?'linux':'windows';
+                return platforms[platform].map(id=>clients.find(client=>client.id===id));
+            }
+            clientURL(client) {
+                const source = String(this.props.subscribeUrl || '').trim();
+                if (!/^https?:\/\//i.test(source)) return '';
+                const flagURL = (source,depth=0)=>{
+                    const url = new URL(source);
+                    if (!['https:','http:'].includes(url.protocol)) return '';
+                    url.hash = '';
+                    // Set the format on the nested subscription, not only the proxy.
+                    if (/\/proxy\/?$/.test(url.pathname)&&url.searchParams.has('url')) {
+                        const target = String(url.searchParams.get('url')||'').trim();
+                        if (depth>=4||!/^https?:\/\//i.test(target)) return '';
+                        const nested = flagURL(target,depth+1);
+                        if (!nested) return '';
+                        url.searchParams.set('url',nested);
+                    }
+                    url.searchParams.set('flag',client.flag);
+                    return url.href;
+                };
+                let url;
+                try {url=flagURL(source);} catch (_) {return '';}
+                if (!url) return '';
+                const name = encodeURIComponent(String(window.settings.title||'\u8ba2\u9605'));
+                const encoded = encodeURIComponent(url);
+                const endpoints = {
+                    surge:'surge:///install-config?',surfboard:'surfboard:///install-config?',stash:'stash://install-config?',
+                    mihomo:'mihomo://install-config?',clash:'clash://install-config?'
+                };
+                switch(client.scheme) {
+                    case 'copy':return url+'#'+name;
+                    case 'hiddify':return 'hiddify://import/'+url+'#'+name;
+                    case 'sing-box':return 'sing-box://import-remote-profile?url='+encoded+'#'+name;
+                    case 'v2rayng':return 'v2rayng://install-sub?url='+encodeURIComponent(encoded)+'#'+name;
+                    case 'shadowrocket':return 'shadowrocket://add/sub://'+window.btoa(unescape(encodeURIComponent(url))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')+'?remark='+name;
+                    case 'loon':return 'loon://import?nodelist='+encoded;
+                    case 'surge':case 'surfboard':case 'stash':case 'mihomo':case 'clash':return endpoints[client.scheme]+'url='+encoded+'&name='+name;
+                    default:return '';
+                }
+            }
             renderSubscribeBox() {
-                var e = this.props.subscribeUrl
-                  , t = []
-                  , S = window.settings.title
-                  , P = e=>encodeURIComponent(e)
-                  , C = t=>e + "&flag=" + t
-                  , A = (e,n,r)=>t.push({
-                    title: e,
-                    href: n,
-                    icon: r || e
-                })
-                  , T = e=>window.btoa(e).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-                return Object(u["i"])() || Object(u["j"])() ? (A("Hiddify", "hiddify://import/" + C("sing") + "#" + S),
-                A("Sing-box", "sing-box://import-remote-profile?url=" + P(C("sing")) + "#" + S),
-                A("Shadowrocket", "shadowrocket://add/sub://" + T(C("shadowrocket")) + "?remark=" + S),
-                A("QuantumultX", "quantumult-x:///update-configuration?remote-resource=" + encodeURI(JSON.stringify({
-                    server_remote: [C("quantumult%20x") + ", tag=" + S]
-                }))),
-                A("Surge", "surge:///install-config?url=" + P(C("surge")) + "&name=" + S),
-                A("Stash", "stash://install-config?url=" + P(C("stash")) + "&name=" + S),
-                A("Loon", "loon://import?nodelist=" + P(C("loon")), "Stash")) : Object(u["g"])() ? (A("Hiddify", "hiddify://import/" + C("sing") + "#" + S),
-                A("Sing-box", "sing-box://import-remote-profile?url=" + P(C("sing")) + "#" + S),
-                A("v2rayNG", "v2rayng://install-sub?url=" + P(C("v2rayng")) + "&name=" + P(S), "NekoBox For Android"),
-                A("NekoBox For Android", "clash://install-config?url=" + P(C("meta")) + "&name=" + S),
-                A("ClashMeta For Android", "clash://install-config?url=" + P(C("meta")) + "&name=" + S),
-                A("Surfboard", "surge:///install-config?url=" + P(C("surfboard")) + "&name=" + S)) : Object(u["k"])() ? (A("Hiddify", "hiddify://import/" + C("sing") + "#" + S),
-                A("Sing-box", "sing-box://import-remote-profile?url=" + P(C("sing")) + "#" + S),
-                A("Clash Party", "mihomo://install-config?url=" + P(C("meta")) + "&name=" + P(S), "ClashMeta"),
-                A("Clash Verge", "clash://install-config?url=" + P(C("verge")) + "&name=" + S, "ClashMeta"),
-                A("Clash Nyanpasu", "clash://install-config?url=" + P(C("nyanpasu")) + "&name=" + S, "ClashMeta"),
-                A("ClashX", "clash://install-config?url=" + P(C("meta")) + "&name=" + S),
-                A("Surge", "surge:///install-config?url=" + P(C("surge")) + "&name=" + S),
-                A("Stash", "stash://install-config?url=" + P(C("stash")) + "&name=" + S)) : Object(u["n"])() ? (A("Hiddify", "hiddify://import/" + C("sing") + "#" + S),
-                A("Sing-box", "sing-box://import-remote-profile?url=" + P(C("sing")) + "#" + S),
-                A("Clash Party", "mihomo://install-config?url=" + P(C("meta")) + "&name=" + P(S), "ClashMeta"),
-                A("Clash Verge", "clash://install-config?url=" + P(C("verge")) + "&name=" + S, "ClashMeta"),
-                A("Clash Nyanpasu", "clash://install-config?url=" + P(C("nyanpasu")) + "&name=" + S, "ClashMeta"),
-                A("Clash Meta", "clash://install-config?url=" + P(C("meta")) + "&name=" + S, "ClashMeta")) : (A("Hiddify", "hiddify://import/" + C("sing") + "#" + S),
-                A("Sing-box", "sing-box://import-remote-profile?url=" + P(C("sing")) + "#" + S),
-                A("Clash/Mihomo", "clash://install-config?url=" + P(C("meta")) + "&name=" + S)),
-                c.a.createElement("div", {
+                const t = this.subscriptionClients().map(client=>({...client,href:this.clientURL(client)})).filter(client=>client.href);
+                return c.a.createElement("div", {
                     className: v.a.oneClickSubscribe,
                     ref: "subscribeBox"
                 }, c.a.createElement("div", {
                     key: "1",
                     className: "".concat(v.a.item, " subsrcibe-for-link"),
                     onClick: ()=>{
-                        f()(this.props.subscribeUrl),
+                        f()(this.subscriptionQrURL()),
                         a["a"].success(Object(p["formatMessage"])({
                             id: "\u590d\u5236\u6210\u529f"
                         }))
@@ -1103,16 +1137,24 @@
                 }))), t.map(e=>{
                     var t;
                     return c.a.createElement("div", {
-                        className: "".concat(v.a.item, " ").concat(e.title.replace(" ", "-").toLowerCase()),
-                        key: Math.random(),
+                        className: "".concat(v.a.item, " ").concat(e.id),
+                        key: e.id,
+                        "data-subscription-client": e.id,
                         onClick: ()=>{
-                            window.location.href = e.href
+                            if (e.scheme === 'copy') {
+                                f()(e.href);
+                                a["a"].success(Object(p["formatMessage"])({id:"\u590d\u5236\u6210\u529f"}));
+                            } else {
+                                window.location.href = e.href;
+                            }
                         }
                     }, c.a.createElement("div", null, c.a.createElement("img", {
-                        src: "".concat((null === (t = window.settings) || void 0 === t ? void 0 : t.assets_path) || "", "/./images/icon/").concat(e.icon || e.title, ".png")
-                    })), c.a.createElement("div", null, Object(p["formatMessage"])({
+                        src: "".concat((null === (t = window.settings) || void 0 === t ? void 0 : t.assets_path) || "/theme/default/assets", "/images/clients/").concat(e.icon, ".png"),
+                        alt: "",
+                        style: {width:25,height:25,objectFit:"contain"}
+                    })), c.a.createElement("div", null, e.scheme === 'copy' ? "\u590d\u5236\u8ba2\u9605\u5230" : Object(p["formatMessage"])({
                         id: "\u5bfc\u5165\u5230"
-                    }), " ", e.title))
+                    }), " ", e.label))
                 }
                 ), c.a.createElement("div", {
                     style: {
@@ -1147,7 +1189,7 @@
                     }),
                     zIndex: 2e3
                 }, c.a.createElement(h.a, {
-                    value: this.props.subscribeUrl,
+                    value: this.subscriptionQrURL(),
                     renderAs: "canvas"
                 }), c.a.createElement("div", {
                     style: {
@@ -45229,7 +45271,7 @@
                     className: "default-community-main"
                 }, o.a.createElement("iframe", {
                     className: "default-community-frame",
-                    src: "/community/index.html?client=default&embedded=1&v=2db0f5c3e7f5",
+                    src: "/community/index.html?client=default&embedded=1&v=4ad20f2c8924",
                     title: "\u552e\u540e\u7fa4\u804a",
                     referrerPolicy: "same-origin"
                 })))

@@ -106,7 +106,7 @@ class TicketController extends Controller
             abort(500, __('Ticket does not exist'));
         }
         $ticketService = new TicketService();
-        $message = $ticketService->reply($ticket, $data['message'], $request->user['id'], $data['client_request_id'] ?? null, $data['images']);
+        $message = $ticketService->reply($ticket, $data['message'], $request->user['id'], $data['client_request_id'] ?? null);
         if ($message->wasRecentlyCreated && $data['message'] !== '') $this->scheduleAiAutoReply($ticket, $data['message'], 'user_reply');
         return response([
             'data' => true

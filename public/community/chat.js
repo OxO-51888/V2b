@@ -33,7 +33,8 @@
     $("send").setAttribute("aria-busy", String(state.busy));
     $("attachments").querySelectorAll("button").forEach(node => { node.disabled = disabled; });
     showFailedSend();
-    if (state.me && state.me.muted) $("status").textContent = "当前已被禁言";
+    if (state.me && state.me.muted) $("status").textContent = "全群禁言中，仅管理员可发言";
+    $("message").placeholder = state.me?.muted ? "全群禁言中，仅管理员可发言" : "发送消息";
   }
   async function api(action, data) {
     if (!auth() || auth() !== startingAuth || !state.active) { deactivateComposer(); throw new Error("登录已变化，请返回面板重新进入"); }
@@ -201,11 +202,12 @@
   }
   function unreadBadge() {
     state.unread = unseen.size;
-    $("unread").hidden = !state.unread && !state.loadingLatest;
-    $("unread").textContent = state.loadingLatest ? "正在加载最新消息…" : state.unread + " 条新消息 · 查看最新";
+    $("unread").hidden = !state.focusPin && !state.unread && !state.loadingLatest;
+    $("unread").textContent = state.loadingLatest ? "正在加载最新消息…" : state.focusPin ? "返回最新消息" : state.unread + " 条新消息 · 查看最新";
     $("unread").disabled = !!state.loadingLatest;
   }
   async function read(explicit = false) {
+    if (state.focusPin) return;
     if (!state.me || !state.active || suspended || document.hidden || (!explicit && !document.hasFocus()) || !nearBottom()) return;
     let viewed = state.viewed;
     for (const row of state.rows.values()) viewed = Math.max(viewed, row.created_at);
@@ -230,6 +232,7 @@
   async function viewLatest() {
     if (state.loadingLatest || !state.me || !state.active || suspended) return;
     const requestEpoch = epoch;
+    state.focusPin = ""; state.paged = false; state.rows.clear(); state.signature = null; mutationRevision++;
     bottom(true); state.loadingLatest = true; unreadBadge();
     try { await poll(true); if (requestEpoch === epoch && state.active) bottom(true); }
     finally { if (requestEpoch === epoch) { state.loadingLatest = false; unreadBadge(); } }
@@ -288,17 +291,45 @@
   function releaseRendered(node) {
     node.querySelectorAll('.image-thumb').forEach(thumb => { imageObserver?.unobserve(thumb); imageJobs.delete(thumb); });
   }
-  function displayName(member) { return member.moderator ? "客服小姐姐" : member.name; }
+  function displayName(member) { return member.moderator ? "客服宝宝" : member.name; }
+  function renderPinned(row) {
+    state.pinned = row || null;
+    let bar = $("pinned-message");
+    if (!bar) { bar = element("div", "pinned-bar"); bar.id = "pinned-message"; $("messages").before(bar); }
+    bar.hidden = !row; bar.replaceChildren();
+    if (!row) return;
+    const open = button("pin", "查看置顶消息", () => locatePinned(row)); open.className = "pinned-link";
+    const text = element("span", "pinned-copy");
+    text.append(element("strong", "", "置顶消息"), element("span", "", window.ChatStickers?.summary(row.message) || row.message || "图片"));
+    open.append(text); bar.append(open); icons(bar);
+  }
+  async function locatePinned(row) {
+    if (state.locatingPin || !state.active) return;
+    const requestEpoch = epoch; state.locatingPin = true;
+    try {
+      const data = await api("history", { around: row.id });
+      if (requestEpoch !== epoch) return;
+      if (data.focus_id !== row.id) { renderPinned(data.pinned); error("这条消息已删除或过期"); return; }
+      mutationRevision++; state.focusPin = row.id; state.paged = false; state.hasMore = data.has_more;
+      state.rows.clear(); state.signature = null; followingBottom = false;
+      renderPinned(data.pinned); display(data.messages, true, data.retention_cutoff); followingBottom = false;
+      const node = renderedRows.get(row.id)?.node;
+      node?.scrollIntoView({ block: "center", behavior: "instant" });
+      node?.classList.add("pin-highlight"); setTimeout(() => node?.classList.remove("pin-highlight"), 1800);
+      rememberScroll(); unreadBadge();
+    } catch (e) { if (!e.stale) error(e.message); }
+    finally { state.locatingPin = false; }
+  }
   function pruneExpiredRows(cutoff) {
     if (typeof cutoff === "number" && Number.isFinite(cutoff) && cutoff > 0) state.retentionCutoff = Math.max(state.retentionCutoff || 0, cutoff);
     let changed = false;
-    if (state.retentionCutoff) for (const [id, row] of state.rows) if (row.created_at < state.retentionCutoff) { state.rows.delete(id); changed = true; }
+    if (state.retentionCutoff) for (const [id, row] of state.rows) if (id !== state.pinned?.id && row.created_at < state.retentionCutoff) { state.rows.delete(id); changed = true; }
     if (changed) trimImages();
     return changed;
   }
   function display(rows, reset, cutoff) {
     pruneExpiredRows(cutoff);
-    rows = rows.filter(row => !state.retentionCutoff || !(row.created_at < state.retentionCutoff));
+    rows = rows.filter(row => row.id === state.pinned?.id || !state.retentionCutoff || !(row.created_at < state.retentionCutoff));
     const stick = followingBottom, oldHeight = $("messages").scrollHeight, oldTop = $("messages").scrollTop;
     const previous = new Set(state.rows.keys());
     $("older").hidden = !state.hasMore;
@@ -325,7 +356,7 @@
         cursor = existing.node.nextSibling; return;
       }
       const node = element("article", "message" + (row.user_id === state.me.id ? " own" : "") + (row.moderator === true ? " moderator-message" : "")); node.dataset.postId = row.id;
-      node.append(element("div", "avatar", row.moderator ? "客服" : row.name.slice(-2)));
+      node.append(element("div", "avatar", displayName(row).slice(-2)));
       const body = element("div", "message-body"), meta = element("div", "meta"); meta.append(element("span", "name", displayName(row)));
       if (row.moderator !== true) {
         const date = element("time", "", messageDate.format(row.created_at)); date.dateTime = new Date(row.created_at).toISOString(); meta.append(date);
@@ -335,10 +366,6 @@
       if (state.me.moderator || row.user_id === state.me.id) actions.append(button("trash-2", "删除消息", async () => {
         if (!confirm("删除这条消息？")) return;
         try { await api("delete", { post_id: row.id }); mutationRevision++; state.rows.delete(row.id); display([], false); await poll(true); } catch (e) { if (!e.stale) error(e.message); }
-      }));
-      if (state.me.moderator && row.user_id !== state.me.id) actions.append(button(row.muted ? "volume-x" : "volume-2", row.muted ? "当前已禁言，点击解除禁言" : "当前可发言，点击禁言", async () => {
-        if (!confirm((row.muted ? "解除禁言：" : "禁言：") + displayName(row) + "？")) return;
-        try { await api("mute", { target_id: row.user_id, muted: !row.muted }); mutationRevision++; await poll(true); } catch (e) { if (!e.stale) error(e.message); }
       }));
       meta.append(actions); body.append(meta);
       if (row.root_id) body.append(element("div", "quote", root ? "回复 " + displayName(root) + "：" + (window.ChatStickers?.summary(root.message) || root.message || "图片") : "回复较早的消息"));
@@ -381,13 +408,15 @@
       try {
         do {
           state.refreshQueued = false;
-          const revision = mutationRevision, data = await api("history");
+          const revision = mutationRevision, data = await api("history", state.focusPin ? { around: state.focusPin } : {});
           if (revision !== mutationRevision) { state.refreshQueued = true; continue; }
+          renderPinned(data.pinned);
+          if (state.focusPin && data.focus_id !== state.focusPin) { state.focusPin = ""; state.paged = false; state.rows.clear(); state.signature = null; state.refreshQueued = true; continue; }
           state.me.muted = data.muted;
           const expired = pruneExpiredRows(data.retention_cutoff), signature = JSON.stringify([data.messages, state.me.id, state.me.moderator]);
           if (!state.paged) state.hasMore = data.has_more;
           if (expired || signature !== state.signature) { display(data.messages, true); state.signature = signature; }
-          $("older").hidden = !state.hasMore; $("status").textContent = state.me.muted ? "当前已被禁言" : "已连接";
+          $("older").hidden = !state.hasMore; $("status").textContent = state.me.muted ? "全群禁言中，仅管理员可发言" : "已连接";
           failures = 0; if (state.errorScope === "connection") error(""); controls(); read();
         } while (state.refreshQueued && state.active && !suspended);
       } catch (e) {
@@ -526,6 +555,7 @@
       const sent = await api("post", submission.data); if (!current()) return;
       mutationRevision++;
       if (state.failedSend === submission) state.failedSend = null;
+      if (state.focusPin) { state.focusPin = ""; state.paged = false; state.rows.clear(); }
       releaseSubmission(submission); state.rows.set(sent.id, sent); state.signature = null; display([], false); bottom();
       // History refresh runs independently so its latency cannot lock the next draft.
       poll(true);

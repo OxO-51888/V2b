@@ -100,7 +100,7 @@ class CommunityMessageEditTest extends TestCase
         $community = $this->getMockBuilder(CommunityService::class)->onlyMethods(['call'])->getMock();
         $data = ['post_id' => str_repeat('a', 26), 'message' => '修正后的消息'];
         $community->expects($this->once())->method('call')->with($admin, 'edit', $data)->willReturn(['id' => $data['post_id'], 'edited_at' => 100]);
-        Log::shouldReceive('info')->once()->with('community_console_action', ['admin_id' => 7, 'action' => 'edit', 'target_id' => $data['post_id']]);
+        Log::shouldReceive('info')->once()->with('community_console_action', ['admin_id' => 7, 'action' => 'edit', 'target_id' => $data['post_id'], 'room_muted' => null]);
         $controller = new CommunityConsoleController();
         $request = Request::create('/', 'POST', ['action' => 'edit', 'data' => array_merge($data, ['user_id' => '999', 'file_ids' => ['spoof']])]);
         $response = $controller->handle($request, $community, $console);

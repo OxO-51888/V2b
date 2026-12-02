@@ -13,14 +13,14 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 class TicketService {
-    public function reply($ticket, $message, $userId, $requestId = null, array $images = [])
+    public function reply($ticket, $message, $userId, $requestId = null)
     {
-        return (new TicketMessageService())->send((int)$ticket->id, (int)$userId, false, (string)$message, $requestId, $images);
+        return (new TicketMessageService())->send((int)$ticket->id, (int)$userId, false, (string)$message, $requestId);
     }
 
-    public function replyByAdmin($ticketId, $message, $userId, $requestId = null, array $images = []):void
+    public function replyByAdmin($ticketId, $message, $userId, $requestId = null):void
     {
-        (new TicketMessageService())->send((int)$ticketId, (int)$userId, true, (string)$message, $requestId, $images);
+        (new TicketMessageService())->send((int)$ticketId, (int)$userId, true, (string)$message, $requestId);
     }
 
     public function autoReplyByAi(Ticket $ticket, $question = '', $source = 'user_ticket')
