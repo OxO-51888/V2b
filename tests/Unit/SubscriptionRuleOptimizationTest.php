@@ -230,6 +230,7 @@ class SubscriptionRuleOptimizationTest extends TestCase
         $a = Cache::lock($prefix . '0', 15); $b = Cache::lock($prefix . '1', 15);
         $this->assertTrue($a->get()); $this->assertTrue($b->get());
         $busy = $service->reviewSubscriptionRequest($r, $u, $rule, 'fixture');
+        $this->assertSame('pending', $busy['decision']);
         $this->assertFalse($busy['block']); $this->assertSame(0, $service->calls);
         $a->release(); $b->release();
         $result = $service->reviewSubscriptionRequest($r, $u, $rule, 'fixture');
@@ -244,6 +245,7 @@ class SubscriptionRuleOptimizationTest extends TestCase
         config(['v2board.ai_risk_enable' => true, 'v2board.ai_risk_api_key' => 'fixture-only']);
         $s = new StubSubscriptionAi(); $s->fail = true;
         $result = $s->reviewSubscriptionRequest($this->request(), $this->user(), $this->rule('ip_spread', 'ai_review'), 'fixture');
+        $this->assertSame('pending', $result['decision']);
         $this->assertFalse($result['block']); $this->assertStringNotContainsString('sensitive', $result['reason']);
         $a = Cache::lock('AI_SUB_REVIEW_SLOT_' . hash('sha256', base_path()) . '_0', 15);
         $this->assertTrue($a->get()); $a->release();
@@ -253,10 +255,14 @@ class SubscriptionRuleOptimizationTest extends TestCase
     {
         config(['v2board.ai_risk_enable' => true, 'v2board.ai_risk_api_key' => 'fixture-only']);
         $r = $this->request(); $u = $this->user(); $rule = $this->rule('ip_spread', 'ai_review');
-        $key = 'AI_SUB_REVIEW_' . hash('sha256', 'gpt-5-nano') . '_' . md5(implode('|', [$u->id, $u->token, $rule->id, 'fixture', '', '198.51.100.9', 'Clash/1.0', '']));
+        $s = new StubSubscriptionAi();
+        $config = $this->invoke($s, 'openAiConfig', [(array)config('v2board', [])]);
+        $key = $this->invoke($s, 'subscriptionReviewCacheKey', [$r, $u, $rule, 'fixture', '', $config]);
         Cache::put($key . '_INFLIGHT', 'another-owner', 20);
         $start = microtime(true); $s = new StubSubscriptionAi();
         $result = $s->reviewSubscriptionRequest($r, $u, $rule, 'fixture');
+        $this->assertSame('pending', $result['decision']);
+        $this->assertSame(0, $s->calls);
         $this->assertFalse($result['block']); $this->assertLessThan(.5, microtime(true)-$start);
         $this->assertSame('another-owner', Cache::get($key . '_INFLIGHT'));
     }

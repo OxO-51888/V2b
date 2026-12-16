@@ -356,7 +356,7 @@
         cursor = existing.node.nextSibling; return;
       }
       const node = element("article", "message" + (row.user_id === state.me.id ? " own" : "") + (row.moderator === true ? " moderator-message" : "")); node.dataset.postId = row.id;
-      node.append(element("div", "avatar", displayName(row).slice(-2)));
+      node.append(element("div", "avatar", row.moderator ? "客服" : displayName(row).slice(-2)));
       const body = element("div", "message-body"), meta = element("div", "meta"); meta.append(element("span", "name", displayName(row)));
       if (row.moderator !== true) {
         const date = element("time", "", messageDate.format(row.created_at)); date.dateTime = new Date(row.created_at).toISOString(); meta.append(date);

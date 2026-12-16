@@ -1050,12 +1050,12 @@
                     {id:'stash',label:'Stash',icon:'Stash',flag:'stash',scheme:'stash'},
                     {id:'loon',label:'Loon',icon:'Loon',flag:'loon',scheme:'loon'},
                     {id:'v2rayng',label:'v2rayNG',icon:'v2rayNG',flag:'v2rayng',scheme:'v2rayng'},
-                    {id:'nekobox',label:'NekoBox',icon:'NekoBox',flag:'meta',scheme:'clash'},
+                    {id:'nekobox',label:'NekoBox',icon:'NekoBox',flag:'meta',scheme:'sn'},
                     {id:'surfboard',label:'Surfboard',icon:'Surfboard',flag:'surfboard',scheme:'surfboard'},
                     {id:'clash-android',label:'Clash Meta',icon:'ClashMetaForAndroid',flag:'meta',scheme:'clash'},
-                    {id:'clash-verge',label:'Clash Verge Rev',icon:'ClashVerge',flag:'verge',scheme:'clash'},
+                    {id:'clash-verge',label:'Clash Verge Rev',icon:'ClashVerge',flag:'verge',scheme:'clash-verge'},
                     {id:'clash-party',label:'Clash Party',icon:'ClashParty',flag:'meta',scheme:'mihomo'},
-                    {id:'clash-nyanpasu',label:'Clash Nyanpasu',icon:'ClashNyanpasu',flag:'nyanpasu',scheme:'clash'}
+                    {id:'clash-nyanpasu',label:'Clash Nyanpasu',icon:'ClashNyanpasu',flag:'nyanpasu',scheme:'clash-nyanpasu'}
                 ];
                 const platforms = {
                     windows:['clash-verge','v2rayn','hiddify','clash-party','clash-nyanpasu','sing-box'],
@@ -1091,9 +1091,12 @@
                 if (!url) return '';
                 const name = encodeURIComponent(String(window.settings.title||'\u8ba2\u9605'));
                 const encoded = encodeURIComponent(url);
+                const ua = navigator.userAgent || '';
+                const isMac = /Macintosh|Mac OS X/i.test(ua) && !(/iPhone|iPad|iPod/i.test(ua) || navigator.maxTouchPoints>2);
                 const endpoints = {
-                    surge:'surge:///install-config?',surfboard:'surfboard:///install-config?',stash:'stash://install-config?',
-                    mihomo:'mihomo://install-config?',clash:'clash://install-config?'
+                    surge:isMac?'surgeconfig:///install-config?':'surge:///install-config?',surfboard:'surfboard:///install-config?',stash:'stash://install-config?',
+                    mihomo:'mihomo://install-config?',clash:'clash://install-config?',sn:'sn://subscription?',
+                    'clash-verge':'clash-verge://install-config?','clash-nyanpasu':'clash-nyanpasu://install-config?'
                 };
                 switch(client.scheme) {
                     case 'copy':return url+'#'+name;
@@ -1102,7 +1105,9 @@
                     case 'v2rayng':return 'v2rayng://install-sub?url='+encodeURIComponent(encoded)+'#'+name;
                     case 'shadowrocket':return 'shadowrocket://add/sub://'+window.btoa(unescape(encodeURIComponent(url))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')+'?remark='+name;
                     case 'loon':return 'loon://import?nodelist='+encoded;
-                    case 'surge':case 'surfboard':case 'stash':case 'mihomo':case 'clash':return endpoints[client.scheme]+'url='+encoded+'&name='+name;
+                    // Older Verge handlers consume everything after url= as the subscription URL.
+                    case 'clash-verge':return endpoints[client.scheme]+'name='+name+'&url='+encoded;
+                    case 'surge':case 'surfboard':case 'stash':case 'mihomo':case 'clash':case 'sn':case 'clash-nyanpasu':return endpoints[client.scheme]+'url='+encoded+'&name='+name;
                     default:return '';
                 }
             }
@@ -45271,7 +45276,7 @@
                     className: "default-community-main"
                 }, o.a.createElement("iframe", {
                     className: "default-community-frame",
-                    src: "/community/index.html?client=default&embedded=1&v=4ad20f2c8924",
+                    src: "/community/index.html?client=default&embedded=1&v=90091dc86fda",
                     title: "\u552e\u540e\u7fa4\u804a",
                     referrerPolicy: "same-origin"
                 })))

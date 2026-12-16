@@ -74,22 +74,17 @@ trait SubscriptionAiActions
             return $floor;
         }
         $config = $this->openAiConfig((array)config('v2board', []));
-        if (empty($config['ai_risk_enable']) || empty($config['ai_risk_api_key'])) {
+        if (empty($config['ai_risk_enable'])) {
             $this->markRuntimeStatus(false, 'not_configured');
             $decision = $this->decision('allow', 0, 'AI is not enabled or API key is missing', false);
             return $this->enforceRuleFloor($decision, $request, $rule);
         }
+        if (empty($config['ai_risk_api_key'])) {
+            $this->markRuntimeStatus(false, 'not_configured');
+            return $this->decision('pending', 0, '安全审核配置暂不可用，请稍后重试', false);
+        }
 
-        $cacheKey = 'AI_SUB_REVIEW_' . hash('sha256', (string)($config['ai_risk_model'] ?? self::OPENAI_MODEL)) . '_' . md5(implode('|', [
-            $user->id,
-            $user->token,
-            $rule->id,
-            $reason,
-            $matchedValue,
-            $this->clientIp($request),
-            (string)$request->header('User-Agent', ''),
-            (string)$request->input('flag', '')
-        ]));
+        $cacheKey = $this->subscriptionReviewCacheKey($request, $user, $rule, $reason, $matchedValue, $config);
 
         $cached = Cache::get($cacheKey);
         if (is_array($cached)) {
@@ -106,7 +101,7 @@ trait SubscriptionAiActions
                 return $cached;
             }
 
-            $decision = $this->decision('allow', 0, 'AI review is already in progress', false);
+            $decision = $this->decision('pending', 0, '安全审核进行中，请稍后重试', false);
             return $this->enforceRuleFloor($decision, $request, $rule);
         }
 
@@ -127,7 +122,7 @@ trait SubscriptionAiActions
                 }
             }
             if ($slot === null) {
-                return $this->decision('allow', 0, 'AI review is busy', false);
+                return $this->decision('pending', 0, '安全审核繁忙，请稍后重试', false);
             }
 
             $payload = $this->buildRealtimePayload($request, $user, $rule, $reason, $matchedValue);
@@ -141,25 +136,38 @@ trait SubscriptionAiActions
                     'content' => json_encode($payload, JSON_UNESCAPED_UNICODE)
                 ]
             ], 5, 2048);
-            $this->markRuntimeStatus(true, 'review_success');
             $decision = $this->parseDecision($content, $this->blockScoreForRule($config, $rule));
+            $this->markRuntimeStatus(true, 'review_success');
             $decision = $this->enforceRuleFloor($decision, $request, $rule);
         } catch (\Throwable $exception) {
             $this->markRuntimeStatus(false, 'review_failed');
-            $decision = $this->decision('allow', 0, 'AI failed: review unavailable', false);
+            $decision = $this->decision('pending', 0, '安全审核暂不可用，请稍后重试', false);
             $decision = $this->enforceRuleFloor($decision, $request, $rule);
             if (!empty($decision['block'])) {
                 $decision['reason'] = 'AI不可用，按高危规则拦截';
             }
         } finally {
             if ($slot !== null) $slot->release();
-            if (isset($decision) && is_array($decision)) {
+            if (isset($decision) && is_array($decision) && $decision['decision'] !== 'pending') {
                 Cache::put($cacheKey, $decision, 300);
             }
             $this->releaseReviewLock($lockKey, $lockOwner);
         }
 
         return $decision;
+    }
+
+    private function subscriptionReviewCacheKey(Request $request, User $user, SubscriptionRule $rule, $reason, $matchedValue, array $config): string
+    {
+        // A decision for one policy or request context cannot authorize another.
+        return 'AI_SUB_REVIEW_V2_' . hash('sha256', json_encode([
+            SubscriptionRule::policyRevision(), $config['ai_risk_model'] ?? self::OPENAI_MODEL,
+            $config['ai_risk_base_url'] ?? '', $config['ai_risk_api_key'] ?? '',
+            $this->blockScoreForRule($config, $rule), $rule->getAttributes(),
+            $user->id, $user->token, $reason, $matchedValue, $this->clientIp($request),
+            $request->method(), $request->getHost(),
+            (string)$request->header('User-Agent', ''), (string)$request->input('flag', ''),
+        ], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
     }
 
     private function waitForCachedReviewDecision($cacheKey, $waitMilliseconds)
@@ -381,7 +389,10 @@ trait SubscriptionAiActions
         }
 
         $data = json_decode($json, true);
-        if (!is_array($data)) {
+        if (!is_array($data) || !isset($data['decision'], $data['risk_score'])
+            || !in_array($data['decision'], ['allow', 'block'], true)
+            || !is_numeric($data['risk_score']) || $data['risk_score'] < 0 || $data['risk_score'] > 100
+            || (isset($data['reason']) && !is_string($data['reason']))) {
             throw new RuntimeException('invalid AI decision JSON');
         }
 

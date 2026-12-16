@@ -25,12 +25,12 @@ class SubscriptionRuleController extends Controller
     private const CLOUDFLARE_SYNC_INTERVAL = 86400;
     private const CLOUDFLARE_SYNC_FAILURE_CACHE_KEY = 'SUBSCRIPTION_RULE_CLOUDFLARE_SYNC_FAILURE_AT';
     private const CLOUDFLARE_SYNC_FAILURE_RETRY = 3600;
-    private const NODE_ALIVE_REMARK = '连续3个两分钟窗口出现至少3组稳定网络时，超过8个真实在线IP交给AI审查，超过15个自动重置订阅；同一运营商网段会合并判断，重置后24小时内不重复重置。';
+    private const NODE_ALIVE_REMARK = '超过所设在线IP阈值且连续3个两分钟窗口出现至少3组稳定网络时，执行所选动作。仅记录不拦截；不下发节点暂停订阅10分钟但不重置凭据；AI审查确认高风险或选择重置时才重置凭据，24小时内不重复重置。';
     private const RULE_DEFAULTS = [
         'pull_frequency' => ['condition' => 30, 'name' => '5分钟同订阅超过%d次'],
         'ip_spread' => ['condition' => 8, 'name' => '10分钟同订阅超过%d个真实IP'],
         'ip_multi_user' => ['condition' => 6, 'name' => '10分钟同IP拉取超过%d个用户'],
-        'node_alive_ip_over_limit' => ['condition' => 8, 'name' => '同账号在线IP超过%d个AI审查'],
+        'node_alive_ip_over_limit' => ['condition' => 8, 'name' => '同账号在线IP超过%d个'],
         'direct_ip_host' => ['condition' => null, 'name' => '直连IP或本地Host访问订阅'],
         'head_method_probe' => ['condition' => null, 'name' => 'HEAD/OPTIONS探测订阅接口'],
         'ua_scanner' => ['condition' => null, 'name' => 'Censys/Shodan等扫描器UA'],
@@ -70,6 +70,7 @@ class SubscriptionRuleController extends Controller
             ->get();
         $rules->each(function (SubscriptionRule $rule) {
             if ($rule->type === 'node_alive_ip_over_limit') {
+                $rule->name = sprintf(self::RULE_DEFAULTS[$rule->type]['name'], $rule->condition_value);
                 $rule->remark = self::NODE_ALIVE_REMARK;
             }
             if ($rule->type === 'ua_api_fetch') {
@@ -294,18 +295,15 @@ class SubscriptionRuleController extends Controller
         if ($defaults['condition'] === null) {
             $params['condition_value'] = null;
             $params['name'] = $defaults['name'];
-        } elseif ($type === 'node_alive_ip_over_limit') {
-            $params['condition_value'] = 8;
-            $params['name'] = sprintf($defaults['name'], 8);
-            $params['action'] = 'ai_review';
-            $params['remark'] = self::NODE_ALIVE_REMARK;
         } else {
-            $condition = $params['condition_value'];
+            $condition = $params['condition_value'] ?? null;
             $condition = $condition === '' || $condition === null ? $defaults['condition'] : (int)$condition;
             $condition = max(1, $condition);
             $params['condition_value'] = $condition;
             $params['name'] = sprintf($defaults['name'], $condition);
         }
+
+        if ($type === 'node_alive_ip_over_limit') $params['remark'] = self::NODE_ALIVE_REMARK;
 
         $params['type'] = $type;
         $params['action'] = $this->normalizeAction($params['action']);

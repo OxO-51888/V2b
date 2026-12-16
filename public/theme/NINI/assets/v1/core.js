@@ -28,8 +28,9 @@
   const clientImportEndpoints = {
     hiddify:'hiddify://import/', 'sing-box':'sing-box://import-remote-profile?',
     shadowrocket:'shadowrocket://add/sub://', 'quantumult-x':'quantumult-x:///update-configuration?',
-    surge:'surge:///install-config?', surfboard:'surfboard:///install-config?', stash:'stash://install-config?', loon:'loon://import?',
-    v2rayng:'v2rayng://install-sub?', mihomo:'mihomo://install-config?', clash:'clash://install-config?'
+    surge:'surge:///install-config?', surgeconfig:'surgeconfig:///install-config?', surfboard:'surfboard:///install-config?', stash:'stash://install-config?', loon:'loon://import?',
+    v2rayng:'v2rayng://install-sub?', mihomo:'mihomo://install-config?', clash:'clash://install-config?',
+    sn:'sn://subscription?', 'clash-verge':'clash-verge://install-config?', 'clash-nyanpasu':'clash-nyanpasu://install-config?'
   };
   const richURIs = new RegExp('^(?:(?:https?|mailto|tel):|' + Object.values(clientImportEndpoints).map(value=>value.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|') + '|[^a-z]|[a-z][a-z0-9+.-]*(?:[^a-z0-9+.:-]|$))','i');
   let noticeMarkdown;
@@ -375,12 +376,12 @@
     {id:'stash',label:'Stash',icon:'Stash',flag:'stash',scheme:'stash'},
     {id:'loon',label:'Loon',icon:'Loon',flag:'loon',scheme:'loon'},
     {id:'v2rayng',label:'v2rayNG',icon:'v2rayNG',flag:'v2rayng',scheme:'v2rayng'},
-    {id:'nekobox',label:'NekoBox',icon:'NekoBox',flag:'meta',scheme:'clash'},
+    {id:'nekobox',label:'NekoBox',icon:'NekoBox',flag:'meta',scheme:'sn'},
     {id:'surfboard',label:'Surfboard',icon:'Surfboard',flag:'surfboard',scheme:'surfboard'},
     {id:'clash-android',label:'Clash Meta',icon:'ClashMetaForAndroid',flag:'meta',scheme:'clash'},
-    {id:'clash-verge',label:'Clash Verge Rev',icon:'ClashVerge',flag:'verge',scheme:'clash'},
+    {id:'clash-verge',label:'Clash Verge Rev',icon:'ClashVerge',flag:'verge',scheme:'clash-verge'},
     {id:'clash-party',label:'Clash Party',icon:'ClashParty',flag:'meta',scheme:'mihomo'},
-    {id:'clash-nyanpasu',label:'Clash Nyanpasu',icon:'ClashNyanpasu',flag:'nyanpasu',scheme:'clash'}
+    {id:'clash-nyanpasu',label:'Clash Nyanpasu',icon:'ClashNyanpasu',flag:'nyanpasu',scheme:'clash-nyanpasu'}
   ];
   N.clientPlatforms = [
     {id:'windows',label:'Windows',clients:['clash-verge','v2rayn','hiddify','clash-party','clash-nyanpasu','sing-box']},
@@ -418,7 +419,10 @@
       case 'v2rayng':return `${endpoint}url=${encodeURIComponent(encoded)}#${name}`;
       case 'shadowrocket':return `${endpoint}${btoa(unescape(encodeURIComponent(url))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}?remark=${name}`;
       case 'loon':return `${endpoint}nodelist=${encoded}`;
-      case 'surge':case 'surfboard':case 'stash':case 'mihomo':case 'clash':return `${endpoint}url=${encoded}&name=${name}`;
+      case 'surge':return `${N.clientPlatform==='macos'?clientImportEndpoints.surgeconfig:endpoint}url=${encoded}&name=${name}`;
+      // Older Verge handlers consume everything after url= as the subscription URL.
+      case 'clash-verge':return `${endpoint}name=${name}&url=${encoded}`;
+      case 'surfboard':case 'stash':case 'mihomo':case 'clash':case 'sn':case 'clash-nyanpasu':return `${endpoint}url=${encoded}&name=${name}`;
       default:return '';
     }
   };

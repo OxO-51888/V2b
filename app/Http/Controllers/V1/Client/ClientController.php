@@ -22,7 +22,9 @@ class ClientController extends Controller
             return $ruleResponse;
         }
 
-        return $this->buildSubscribeResponse($request);
+        $response = $this->buildSubscribeResponse($request);
+        \App\Modules\Security\SubscriptionResponseAudit::record($request, $request->user, $response);
+        return $response;
     }
 
     private function buildSubscribeResponse(Request $request)
@@ -43,6 +45,7 @@ class ClientController extends Controller
 
         $serverService = new ServerService();
         $servers = $serverService->getAvailableServers($user);
+        \App\Modules\Security\SubscriptionResponseAudit::prepare($request, $servers, $flag);
         if($flag) {
             if (str_starts_with($flag, 'hiddify')) {
                 preg_match('/hiddify\s+(\d+)/', $flag, $matches);

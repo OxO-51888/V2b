@@ -43,6 +43,13 @@ class SubscriptionRuleExplanationService
         $ruleType = (string)($log->rule_type ?: ($log->rule ? $log->rule->type : ''));
         $action = $this->normalizeAction((string)$log->action, (string)$log->ai_decision);
         $copy = $this->copyFor($log, $ruleType, (string)$log->reason, (string)$log->matched_value);
+        if ($log->ai_decision === 'pending') {
+            $copy = [
+                'title' => '安全审核暂未完成',
+                'summary' => '本次尚未取得审核结论，不代表账号被判定违规。',
+                'advice' => '请稍后在客户端更新订阅，不需要重置订阅或删除当前配置。',
+            ];
+        }
 
         return [
             'id' => $log->id,
@@ -64,6 +71,9 @@ class SubscriptionRuleExplanationService
 
     private function normalizeAction($action, $aiDecision)
     {
+        if ($aiDecision === 'pending') {
+            return ['status' => 'pending', 'text' => '稍后重试', 'severity' => 'warning'];
+        }
         if ($aiDecision === 'block') {
             return [
                 'status' => 'blocked',

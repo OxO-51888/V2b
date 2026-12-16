@@ -17,7 +17,6 @@ class SubscriptionRuleService
 {
     private ?\Illuminate\Database\Eloquent\Collection $enabledRules = null;
     private const NODE_ALIVE_AI_REVIEW_LIMIT = 8;
-    private const NODE_ALIVE_RESET_LIMIT = 15;
     private const NODE_ALIVE_MIN_NETWORK_GROUPS = 3;
     private const NODE_ALIVE_WINDOW_SECONDS = 120;
     private const NODE_ALIVE_REQUIRED_WINDOWS = 3;
@@ -181,6 +180,10 @@ class SubscriptionRuleService
 
     public function guardSubscribe(Request $request, User $user)
     {
+        $nodeBlock = Cache::get('SUB_RULE_NODE_DENY_' . self::pullFrequencyTokenHash($user->token));
+        if (is_array($nodeBlock) && ($nodeBlock['revision'] ?? '') === SubscriptionRule::policyRevision()) {
+            return $this->deniedResponse();
+        }
         $frequencyResponse = $this->guardPullFrequency($request, $user);
         if ($frequencyResponse) {
             return $frequencyResponse;
@@ -239,7 +242,8 @@ class SubscriptionRuleService
         $aliveIpCount = $evidence['ip_count'] > 0
             ? $evidence['ip_count']
             : (int)$aliveIpCount;
-        if ($aliveIpCount <= self::NODE_ALIVE_AI_REVIEW_LIMIT) {
+        $limit = max(1, (int)($rule->condition_value ?? self::NODE_ALIVE_AI_REVIEW_LIMIT));
+        if ($aliveIpCount <= $limit) {
             return null;
         }
 
@@ -266,8 +270,8 @@ class SubscriptionRuleService
             return null;
         }
 
-        $action = $aliveIpCount > self::NODE_ALIVE_RESET_LIMIT ? 'reset_subscribe' : 'ai_review';
-        $dedupeKey = 'SUB_RULE_NODE_ALIVE_' . $rule->id . '_' . $user->id . '_' . $action;
+        $action = $this->normalizeAction($rule->action);
+        $dedupeKey = 'SUB_RULE_NODE_ALIVE_' . $rule->id . '_' . $user->id . '_' . SubscriptionRule::policyRevision();
         if (!Cache::add($dedupeKey, time(), 600)) {
             return null;
         }
@@ -277,12 +281,12 @@ class SubscriptionRuleService
             $aliveIpCount,
             (string)$nodeType,
             (string)$nodeId,
-            self::NODE_ALIVE_AI_REVIEW_LIMIT,
-            self::NODE_ALIVE_RESET_LIMIT,
+            $limit,
+            $action,
             $evidence,
             $state
         );
-        return $this->applyNodeAction($rule, $request, $user, 'node_alive_ip_over_limit', $matchedValue, $action);
+        return $this->applyNodeAction($rule, $request, $user, 'node_alive_ip_over_limit', $matchedValue);
     }
 
     private function guardPullFrequency(Request $request, User $user)
@@ -299,11 +303,14 @@ class SubscriptionRuleService
 
         $limit = (int)($rule->condition_value ?: 30);
         $identity = self::pullFrequencyTokenHash($user->token);
-        $key = 'SUB_RULE_PULL_COUNT_' . $user->id . '_' . $identity;
+        $key = 'SUB_RULE_PULL_COUNT_' . $user->id . '_' . $identity . '_' . SubscriptionRule::policyRevision();
         Cache::add($key, 0, 300);
         $count = Cache::increment($key);
 
         if (self::pullFrequencyThresholdExceeded($count, $limit)) {
+            if ($this->normalizeAction($rule->action) !== 'no_nodes') {
+                return $this->applyAction($rule, $request, $user, 'pull_frequency', sprintf('count_5m=%d;limit_5m=%d', $count, $limit));
+            }
             $state = self::startPullFrequencyBlock($user->token);
             $matchedValue = sprintf(
                 'count_5m=%d;limit_5m=%d;strike=%d;block_seconds=%d',
@@ -334,6 +341,7 @@ class SubscriptionRuleService
 
         $blockSeconds = self::pullFrequencyBlockSeconds($strike);
         $state = [
+            'revision' => SubscriptionRule::policyRevision(),
             'blocked_until' => time() + $blockSeconds,
             'strike' => $strike,
             'block_seconds' => $blockSeconds,
@@ -361,6 +369,11 @@ class SubscriptionRuleService
         }
 
         if (!is_array($state)) {
+            Cache::forget($key);
+            return null;
+        }
+
+        if (($state['revision'] ?? '') !== SubscriptionRule::policyRevision()) {
             Cache::forget($key);
             return null;
         }
@@ -397,6 +410,7 @@ class SubscriptionRuleService
         $blockSeconds = self::pullFrequencyBlockSeconds($strike);
         $blockedUntil = max((int)$state['blocked_until'], time() + $blockSeconds);
         Cache::put(self::PULL_FREQUENCY_BLOCK_KEY . $tokenHash, [
+            'revision' => $state['revision'],
             'blocked_until' => $blockedUntil,
             'strike' => $strike,
             'block_seconds' => $blockSeconds,
@@ -680,7 +694,7 @@ class SubscriptionRuleService
         $action = $rule->action;
         $action = $this->normalizeAction($action);
 
-        if ($action === 'ai_review' || $this->shouldAiReviewAmbiguousRequest($rule, $request)) {
+        if ($action === 'ai_review' || ($action === 'no_nodes' && $this->shouldAiReviewAmbiguousRequest($rule, $request))) {
             return $this->applyAiReviewAction($log, $rule, $request, $user, $reason, $matchedValue);
         }
 
@@ -699,11 +713,11 @@ class SubscriptionRuleService
         }
     }
 
-    private function applyNodeAction(SubscriptionRule $rule, Request $request, User $user, $reason, $matchedValue = '', $forcedAction = null)
+    private function applyNodeAction(SubscriptionRule $rule, Request $request, User $user, $reason, $matchedValue = '')
     {
-        $action = $this->normalizeAction($forcedAction ?: $rule->action);
+        $action = $this->normalizeAction($rule->action);
         if (
-            in_array($action, ['reset_subscribe', 'no_nodes'], true)
+            $action === 'reset_subscribe'
             && $this->isNodeAliveResetCoolingDown($user->id)
         ) {
             return null;
@@ -714,14 +728,22 @@ class SubscriptionRuleService
         if ($action === 'ai_review') {
             $decision = (new AiRiskService())->reviewSubscriptionRequest($request, $user, $rule, $reason, $matchedValue);
             $this->updateAiDecisionLog($log, $decision);
+            if (($decision['decision'] ?? '') === 'pending') {
+                Cache::put('SUB_RULE_NODE_ALIVE_' . $rule->id . '_' . $user->id . '_' . SubscriptionRule::policyRevision(), time(), 5);
+            }
             if (!empty($decision['block'])) {
                 $this->resetNodeAliveSecret($user);
             }
             return null;
         }
 
-        if (in_array($action, ['reset_subscribe', 'no_nodes'], true)) {
+        if ($action === 'reset_subscribe') {
             $this->resetNodeAliveSecret($user);
+        }
+        if ($action === 'no_nodes') {
+            Cache::put('SUB_RULE_NODE_DENY_' . self::pullFrequencyTokenHash($user->token), [
+                'revision' => SubscriptionRule::policyRevision(),
+            ], 600);
         }
 
         return null;
@@ -767,6 +789,13 @@ class SubscriptionRuleService
 
         $decision = (new AiRiskService())->reviewSubscriptionRequest($request, $user, $rule, $reason, $matchedValue);
         $this->updateAiDecisionLog($log, $decision);
+        if (($decision['decision'] ?? '') === 'pending') {
+            return response('订阅安全审核暂未完成，请稍后更新订阅', 503, [
+                'Content-Type' => 'text/plain; charset=UTF-8',
+                'Cache-Control' => 'no-store',
+                'Retry-After' => '5',
+            ]);
+        }
         if (!empty($decision['block'])) {
             return $this->deniedResponse();
         }
@@ -887,7 +916,7 @@ class SubscriptionRuleService
 
     private function nodeAliveStateKey($ruleId, $userId)
     {
-        return 'SUB_RULE_NODE_ALIVE_STATE_' . (int)$ruleId . '_' . (int)$userId;
+        return 'SUB_RULE_NODE_ALIVE_STATE_' . (int)$ruleId . '_' . (int)$userId . '_' . SubscriptionRule::policyRevision();
     }
 
     private function nodeAliveResetCooldownKey($userId)
@@ -934,8 +963,8 @@ class SubscriptionRuleService
         $aliveIpCount,
         $nodeType,
         $nodeId,
-        $aiLimit,
-        $resetLimit,
+        $limit,
+        $action,
         array $evidence = [],
         array $state = []
     )
@@ -945,13 +974,13 @@ class SubscriptionRuleService
         }
         $samples = array_slice($evidence['network_groups'] ?? [], 0, 5);
         return substr(sprintf(
-            'alive_ip=%d network_groups=%d stable_groups=%d windows=%d ai_limit=%d reset_limit=%d node=%s%s sample_groups=%s',
+            'alive_ip=%d network_groups=%d stable_groups=%d windows=%d limit=%d action=%s node=%s%s sample_groups=%s',
             (int)$aliveIpCount,
             (int)($evidence['network_group_count'] ?? 0),
             (int)($state['stable_network_group_count'] ?? 0),
             (int)($state['consecutive_windows'] ?? 0),
-            (int)$aiLimit,
-            (int)$resetLimit,
+            (int)$limit,
+            (string)$action,
             $nodeType,
             $nodeId,
             implode(',', $samples)
@@ -961,6 +990,7 @@ class SubscriptionRuleService
     private function logHit(SubscriptionRule $rule, Request $request, User $user, $reason, $matchedValue = '', $action = null)
     {
         try {
+            $clean = static fn ($value, $length) => SubscriptionLogPrivacy::text($value, [(string)$user->token, (string)$user->uuid], $length);
             return SubscriptionRuleLog::create([
                 'rule_id' => $rule->id,
                 'user_id' => $user->id,
@@ -968,16 +998,16 @@ class SubscriptionRuleService
                 'rule_type' => $rule->type,
                 'action' => $action ?: $rule->action,
                 'reason' => $reason,
-                'matched_value' => substr((string)$matchedValue, 0, 255),
+                'matched_value' => $clean($matchedValue, 255),
                 'client_ip' => substr((string)$this->clientIp($request), 0, 45),
                 'proxy_ip' => substr((string)$this->proxyIp($request), 0, 45),
-                'x_forwarded_for' => substr((string)$this->forwardedFor($request), 0, 255),
-                'user_agent' => substr((string)$request->header('User-Agent', ''), 0, 512),
-                'path' => substr('/' . ltrim($request->path(), '/'), 0, 255),
+                'x_forwarded_for' => $clean($this->forwardedFor($request), 255),
+                'user_agent' => $clean($request->header('User-Agent', ''), 512),
+                'path' => $clean('/' . ltrim($request->path(), '/'), 255),
                 'method' => substr((string)$request->method(), 0, 16),
-                'flag' => substr((string)$request->input('flag', ''), 0, 64),
-                'referer' => substr((string)$request->header('referer', ''), 0, 512),
-                'accept' => substr((string)$request->header('accept', ''), 0, 255),
+                'flag' => $clean($request->input('flag', ''), 64),
+                'referer' => $clean(SubscriptionLogPrivacy::referer($request->header('referer', '')), 512),
+                'accept' => $clean($request->header('accept', ''), 255),
                 'created_at' => time(),
                 'updated_at' => time(),
             ]);
