@@ -5604,17 +5604,12 @@
                 }, this.props.children))
             }
         }
+        const SubscriptionBoard = n("subscriptionRuleBoard");
         class g extends f.a.Component {
             constructor(e) {
                 super(e),
                 this.state = {
-                    rules: [],
-                    ruleLogs: [],
-                    ruleLoading: !1,
-                    ruleLogLoading: !1,
-                    ruleSaving: !1,
-                    ruleEditorOpen: !1,
-                    ruleForm: this.defaultRuleForm(),
+                    ruleEpoch: 0,
                     aiConfig: this.defaultAiConfig(),
                     aiSaving: !1,
                     aiRunning: !1,
@@ -5636,18 +5631,6 @@
                     ticketContextSaved: !1,
                     trustedProxyEditor: "",
                     nodeExitViewer: !1
-                }
-            }
-            defaultRuleForm() {
-                return {
-                    id: null,
-                    name: "",
-                    type: "pull_frequency",
-                    condition_value: 60,
-                    action: "no_nodes",
-                    enabled: 0,
-                    sort: 0,
-                    remark: ""
                 }
             }
             defaultAiConfig() {
@@ -5696,31 +5679,6 @@
                     ua_blacklist: "UA\u9ed1\u540d\u5355\u515c\u5e95",
                     empty_user_agent: "\u7a7a UA / \u4f2a\u88c5 UA"
                 }
-            }
-            ruleActions() {
-                return {
-                    no_nodes: "\u62e6\u622a",
-                    reset_subscribe: "\u91cd\u7f6e\u8ba2\u9605",
-                    ai_review: "AI\u5ba1\u67e5",
-                    audit: "\u6807\u8bb0\u5ba1\u6838"
-                }
-            }
-            ruleBadgeText(e) {
-                if (!parseInt(e.enabled))
-                    return "\u672a\u542f\u7528";
-                var t = {
-                    audit: "\u5f85\u5ba1\u6838",
-                    rate_limit: "\u62e6\u622a",
-                    empty_subscription: "\u62e6\u622a",
-                    reset_subscribe: "\u5df2\u91cd\u7f6e\u51ed\u8bc1",
-                    ai_review: "AI\u5ba1\u67e5",
-                    block: "\u62e6\u622a",
-                    no_nodes: "\u62e6\u622a"
-                };
-                return t[e.action] || "\u5df2\u542f\u7528"
-            }
-            ruleBadgeClass(e) {
-                return parseInt(e.enabled) ? ["block", "reset_subscribe", "empty_subscription", "no_nodes", "rate_limit"].indexOf(e.action) > -1 ? "badge badge-danger" : ["audit", "record", "notify_admin", "ai_review"].indexOf(e.action) > -1 ? "badge badge-warning" : "badge badge-info" : "badge badge-secondary"
             }
             configTabKeys() {
                 return ["site", "safe", "subscribe", "rule", "deposit", "ticket", "invite", "frontend", "server", "email", "telegram", "app"]
@@ -5794,9 +5752,7 @@
                 this.props.dispatch({
                     type: "config/getThemeTemplate"
                 }),
-                this.fetchRules(),
                 this.deferRulePageWork(()=>{
-                    this.fetchRuleLogs(),
                     this.fetchAiConfig(),
                     this.fetchAiRejections()
                 }
@@ -5811,37 +5767,10 @@
                     timeout: 800
                 }) : window.requestAnimationFrame ? window.requestAnimationFrame(()=>setTimeout(t, 60)) : setTimeout(t, 80)
             }
-            fetchRules() {
-                this.setState({
-                    ruleLoading: !0
-                }),
-                Object(q["a"])("/" + window.settings.secure_path + "/rule/fetch").then(e=>{
-                    this.setState({
-                        ruleLoading: !1
-                    }),
-                    e && 200 === e.code && this.setState({
-                        rules: e.data || []
-                    })
-                }
-                )
-            }
-            fetchRuleLogs() {
-                this.setState({
-                    ruleLogLoading: !0
-                }),
-                Object(q["a"])("/" + window.settings.secure_path + "/rule/logs?limit=30").then(e=>{
-                    this.setState({
-                        ruleLogLoading: !1
-                    }),
-                    e && 200 === e.code && this.setState({
-                        ruleLogs: e.data || []
-                    })
-                }
-                )
-            }
             fetchAiConfig() {
                 Object(q["a"])("/" + window.settings.secure_path + "/rule/ai/config").then(e=>{
                     e && 200 === e.code && this.setState({
+                        activeScore: e.data && Number(e.data.enable) ? e.data.block_score : null,
                         aiConfig: Object.assign({}, this.defaultAiConfig(), e.data || {}, {
                             api_key: ""
                         })
@@ -5885,6 +5814,7 @@
                         aiSaving: !1
                     }),
                     e && 200 === e.code ? this.setState({
+                        activeScore: e.data && Number(e.data.enable) ? e.data.block_score : null,
                         aiConfig: Object.assign({}, this.defaultAiConfig(), e.data || {}, {
                             api_key: ""
                         }),
@@ -5905,6 +5835,7 @@
                         aiSaving: !1
                     }),
                     e && 200 === e.code ? this.setState({
+                        activeScore: e.data && Number(e.data.enable) ? e.data.block_score : null,
                         aiConfig: Object.assign({}, this.defaultAiConfig(), e.data || {}, {
                             api_key: ""
                         }),
@@ -6786,125 +6717,15 @@
                         aiClearing: !1
                     }),
                     e && 200 === e.code ? (this.setState({
-                        ruleLogs: [],
+                        ruleEpoch: this.state.ruleEpoch + 1,
                         aiRejections: [],
                         aiAnalysis: null
                     }),
-                    this.fetchRuleLogs(),
                     this.fetchAiRejections()) : this.setState({
                         aiError: e && e.message ? e.message : "命中记录清空失败"
                     })
                 }
                 ))
-            }
-            updateRuleForm(e, t) {
-                var n = Object.assign({}, this.state.ruleForm);
-                n[e] = t,
-                this.setState({
-                    ruleForm: n
-                })
-            }
-            scrollRuleEditor() {
-            }
-            openRuleEditor() {
-                this.setState({
-                    ruleForm: this.defaultRuleForm(),
-                    ruleEditorOpen: !0
-                })
-            }
-            saveRule(e) {
-                e && e.preventDefault();
-                var t = Object.assign({}, this.state.ruleForm);
-                "node_alive_ip_over_limit" === t.type && (t.condition_value = 8,
-                t.action = "ai_review"),
-                t.condition_value = "" === t.condition_value || null === t.condition_value ? null : parseInt(t.condition_value, 10),
-                t.sort = parseInt(t.sort || 0, 10),
-                t.enabled = parseInt(t.enabled || 0, 10),
-                this.setState({
-                    ruleSaving: !0
-                }),
-                Object(q["b"])("/" + window.settings.secure_path + "/rule/save", t).then(e=>{
-                    this.setState({
-                        ruleSaving: !1
-                    }),
-                    e && 200 === e.code && (this.setState({
-                        ruleForm: this.defaultRuleForm(),
-                        ruleEditorOpen: !1
-                    }),
-                    this.fetchRules())
-                }
-                )
-            }
-            editRule(e) {
-                this.setState({
-                    ruleForm: {
-                        id: e.id,
-                        name: e.name || "",
-                        type: e.type || "pull_frequency",
-                        condition_value: "node_alive_ip_over_limit" === e.type ? 8 : null === e.condition_value || void 0 === e.condition_value ? "" : e.condition_value,
-                        action: "node_alive_ip_over_limit" === e.type ? "ai_review" : ["rate_limit", "empty_subscription", "block"].indexOf(e.action) > -1 ? "no_nodes" : ["record", "notify_admin"].indexOf(e.action) > -1 ? "audit" : e.action || "no_nodes",
-                        enabled: e.enabled ? 1 : 0,
-                        sort: e.sort || 0,
-                        remark: e.remark || ""
-                    },
-                    ruleEditorOpen: !0
-                })
-            }
-            toggleRule(e) {
-                Object(q["b"])("/" + window.settings.secure_path + "/rule/show", {
-                    id: e.id
-                }).then(e=>{
-                    e && 200 === e.code && this.fetchRules()
-                }
-                )
-            }
-            dropRule(e) {
-                window.confirm("\u786e\u8ba4\u5220\u9664\u8fd9\u6761\u89c4\u5219\uff1f") && Object(q["b"])("/" + window.settings.secure_path + "/rule/drop", {
-                    id: e.id
-                }).then(e=>{
-                    e && 200 === e.code && this.fetchRules()
-                }
-                )
-            }
-            renderRuleSelect(e, t) {
-                if ("action" === e && "node_alive_ip_over_limit" === this.state.ruleForm.type)
-                    return f.a.createElement("input", {
-                        className: "form-control",
-                        value: "8\u4e2a\u4ee5\u4e0aAI\u5ba1\u67e5\uff0c15\u4e2a\u4ee5\u4e0a\u91cd\u7f6e\u8ba2\u9605",
-                        readOnly: !0,
-                        disabled: !0
-                    });
-                if ("action" === e)
-                    return f.a.createElement("div", {
-                        className: "v2-rule-action-picker"
-                    }, Object.keys(t).map(n=>f.a.createElement("button", {
-                        type: "button",
-                        key: n,
-                        className: this.state.ruleForm[e] === n ? "v2-rule-action-option is-active" : "v2-rule-action-option",
-                        onClick: ()=>this.updateRuleForm(e, n)
-                    }, t[n])));
-                return f.a.createElement("select", {
-                    className: "form-control",
-                    value: this.state.ruleForm[e],
-                    onChange: t=>this.updateRuleForm(e, t.target.value)
-                }, Object.keys(t).map(e=>f.a.createElement("option", {
-                    value: e,
-                    key: e
-                }, t[e])))
-            }
-            renderRuleTypeField(e, t) {
-                return this.state.ruleForm.id ? f.a.createElement("input", {
-                    className: "form-control",
-                    value: t[this.state.ruleForm[e]] || this.state.ruleForm[e],
-                    readOnly: !0,
-                    disabled: !0
-                }) : this.renderRuleSelect(e, t)
-            }
-            ruleThresholdText(e) {
-                return "node_alive_ip_over_limit" === e.type ? "8 / 15" : null === e.condition_value || void 0 === e.condition_value ? "-" : e.condition_value
-            }
-            ruleActionText(e) {
-                return "node_alive_ip_over_limit" === e.type ? "AI\u5ba1\u67e5 / \u91cd\u7f6e\u8ba2\u9605" : this.ruleActions()[e.action] || e.action
             }
             formatRuleTime(e) {
                 var t = parseInt(e || 0, 10);
@@ -6995,69 +6816,10 @@
                 }, "同步官方")))
             }
             renderNodeExitIpCards() {
-                var e = this.state.aiConfig || {}
-                  , t = e.node_exit_ips || {}
-                  , n = t.records || []
-                  , r = parseInt(t.refresh_seconds || 120, 10)
-                  , a = parseInt(t.ip_count || 0, 10)
-                  , o = parseInt(t.node_count || 0, 10)
-                  , c = t.last_seen_at ? "\u6700\u540e\u4e0a\u62a5 " + this.formatRuleTime(t.last_seen_at) : "\u7b49\u5f85\u8282\u70b9\u4e0a\u62a5"
-                  , u = n.length ? n.slice(0, 3).map(e=>(e.ip || "-") + (e.node_name ? " " + e.node_name : "")).join("\uff1b") : "\u6682\u65e0\u6700\u8fd1\u8282\u70b9\u51fa\u53e3 IP"
-                  , s = a > 0 ? "\u5df2\u8bc6\u522b" : "\u7b49\u5f85\u4e0a\u62a5";
-                return f.a.createElement("tr", {
-                    className: "v2-node-exit-fixed-card",
-                    key: "node-exit-ip-config"
-                }, f.a.createElement("td", {
-                    className: "font-w600"
-                }, "\u8282\u70b9\u51fa\u53e3 IP"), f.a.createElement("td", null, "\u8282\u70b9\u4e0a\u62a5"), f.a.createElement("td", null, Math.round(r / 60) + "\u5206\u949f"), f.a.createElement("td", null, "\u8df3\u8fc7\u540cIP\u591a\u7528\u6237"), f.a.createElement("td", null, "\u6700\u8fd1" + Math.round(r / 60) + "\u5206\u949f\u5185\u8bc6\u522b " + a + " \u4e2a\u51fa\u53e3IP / " + o + " \u4e2a\u8282\u70b9\uff1b" + c + "\uff1b" + u), f.a.createElement("td", null, f.a.createElement("span", {
-                    className: a > 0 ? "badge badge-info" : "badge badge-warning"
-                }, s)), f.a.createElement("td", {
-                    className: "text-right v2-rule-card-actions v2-node-exit-actions"
-                }, f.a.createElement("button", {
-                    type: "button",
-                    className: "btn btn-sm btn-alt-primary v2-rule-card-btn",
-                    onClick: ()=>(this.setState({
-                        nodeExitViewer: !0
-                    }),
-                    this.fetchAiConfig())
-                }, "\u67e5\u770b\u8be6\u60c5")))
+                return n("subscriptionExitView").card(this)
             }
             renderNodeExitIpViewer() {
-                if (!this.state.nodeExitViewer)
-                    return null;
-                var e = (this.state.aiConfig || {}).node_exit_ips || {}
-                  , t = e.records || []
-                  , n = parseInt(e.refresh_seconds || 120, 10)
-                  , r = t.length ? t.map((e,t)=>f.a.createElement("div", {
-                    className: "v2-node-exit-row",
-                    key: (e.node_type || "") + "-" + (e.node_id || "") + "-" + (e.ip || "") + "-" + t
-                }, f.a.createElement("div", null, f.a.createElement("strong", null, e.ip || "-"), f.a.createElement("span", null, e.node_name || e.node_id || "-")), f.a.createElement("div", null, f.a.createElement("label", null, "\u4ee3\u7406IP"), f.a.createElement("span", null, e.proxy_ip || "-")), f.a.createElement("div", null, f.a.createElement("label", null, "\u6700\u540e\u4e0a\u62a5"), f.a.createElement("span", null, this.formatRuleTime(e.last_seen_at))))) : f.a.createElement("div", {
-                    className: "v2-node-exit-empty"
-                }, "\u6682\u65e0\u6700\u8fd1\u8282\u70b9\u51fa\u53e3 IP\uff0c\u7b49\u8282\u70b9\u4e0a\u62a5\u540e\u4f1a\u81ea\u52a8\u663e\u793a\u3002");
-                return f.a.createElement(f.a.Fragment, null, f.a.createElement("div", {
-                    className: "v2-rule-modal-backdrop",
-                    onClick: ()=>this.setState({
-                        nodeExitViewer: !1
-                    })
-                }), f.a.createElement("div", {
-                    className: "v2-node-exit-viewer"
-                }, f.a.createElement("div", {
-                    className: "v2-trusted-proxy-head"
-                }, f.a.createElement("h3", null, "\u8282\u70b9\u51fa\u53e3 IP"), f.a.createElement("p", null, "\u4ec5\u4fdd\u7559\u6700\u8fd1 " + Math.round(n / 60) + " \u5206\u949f\u5185\u7684\u8282\u70b9\u4e0a\u62a5 IP\uff0c\u547d\u4e2d\u540e\u8df3\u8fc7\u540cIP\u591a\u7528\u6237\u89c4\u5219\u3002")), f.a.createElement("div", {
-                    className: "v2-node-exit-body"
-                }, r), f.a.createElement("div", {
-                    className: "v2-trusted-proxy-actions"
-                }, f.a.createElement("button", {
-                    type: "button",
-                    className: "btn btn-alt-primary",
-                    onClick: ()=>this.fetchAiConfig()
-                }, "\u5237\u65b0\u72b6\u6001"), f.a.createElement("button", {
-                    type: "button",
-                    className: "btn btn-alt-secondary",
-                    onClick: ()=>this.setState({
-                        nodeExitViewer: !1
-                    })
-                }, "\u5173\u95ed"))))
+                return n("subscriptionExitView").viewer(this)
             }
             renderTrustedProxyEditor() {
                 var e = this.state.trustedProxyEditor;
@@ -7232,143 +6994,15 @@
                     className: "v2-ai-risk-output"
                 }, t.summary || "暂无分析结果"))) : null)
             }
-            renderRuleLogs() {
-                var e = this.state.ruleLogs || []
-                  , t = this.ruleTypes()
-                  , n = this.ruleActions()
-                  , r = e.length ? e.map(e=>f.a.createElement("tr", {
-                    key: e.id
-                }, f.a.createElement("td", null, this.formatRuleTime(e.created_at)), f.a.createElement("td", null, e.user && e.user.email ? e.user.email : e.user_id ? "ID " + e.user_id : "-"), f.a.createElement("td", null, e.rule && e.rule.name ? e.rule.name : t[e.rule_type] || e.rule_type), f.a.createElement("td", null, n[e.action] || e.action), f.a.createElement("td", null, e.client_ip || "-", e.proxy_ip && e.proxy_ip !== e.client_ip ? f.a.createElement("small", null, " / ", e.proxy_ip) : null), f.a.createElement("td", null, e.ai_decision ? "AI " + ("block" === e.ai_decision ? "\u62e6\u622a" : "\u653e\u884c") + " / " + (e.ai_score || 0) + "\u5206 / " + this.formatAiRejectionReason(e) : e.matched_value || e.reason || "-"), f.a.createElement("td", {
-                    title: e.user_agent || ""
-                }, e.user_agent ? e.user_agent.slice(0, 64) : "-"))) : f.a.createElement("tr", null, f.a.createElement("td", {
-                    colSpan: 7,
-                    className: "text-center text-muted"
-                }, this.state.ruleLogLoading ? "\u52a0\u8f7d\u4e2d..." : "\u6682\u65e0\u547d\u4e2d\u8bb0\u5f55"));
-                return f.a.createElement("div", {
-                    className: "v2-rule-log-card"
-                }, f.a.createElement("style", null, ".v2-rule-log-card{margin-top:16px;background:#fff;border:1px solid #e5e7eb;border-radius:16px;overflow:hidden;box-shadow:0 6px 18px rgba(15,23,42,.035)}.v2-rule-log-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid #eef2f7}.v2-rule-log-head h4{font-size:16px;font-weight:700;margin:0;color:#1f2937}.v2-rule-log-table{overflow:auto}.v2-rule-log-table table{min-width:980px;margin-bottom:0}.v2-rule-log-table td{font-size:12px;max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.v2-rule-log-table small{color:#94a3b8}"), f.a.createElement("div", {
-                    className: "v2-rule-log-head"
-                }, f.a.createElement("div", null, f.a.createElement("h4", null, "\u6700\u8fd1\u547d\u4e2d\u8bb0\u5f55")), f.a.createElement("button", {
-                    type: "button",
-                    className: "btn btn-sm btn-alt-primary",
-                    onClick: ()=>this.fetchRuleLogs()
-                }, "\u5237\u65b0")), f.a.createElement("div", {
-                    className: "v2-rule-log-table"
-                }, f.a.createElement("table", {
-                    className: "table table-vcenter"
-                }, f.a.createElement("thead", null, f.a.createElement("tr", null, f.a.createElement("th", null, "\u65f6\u95f4"), f.a.createElement("th", null, "\u7528\u6237"), f.a.createElement("th", null, "\u89c4\u5219"), f.a.createElement("th", null, "\u52a8\u4f5c"), f.a.createElement("th", null, "\u771f\u5b9eIP/\u4ee3\u7406IP"), f.a.createElement("th", null, "\u547d\u4e2d\u503c"), f.a.createElement("th", null, "User-Agent"))), f.a.createElement("tbody", null, r))))
-            }
             renderRuleTab() {
-                var e = this.state.ruleForm
-                  , t = this.state.rules
-                  , n = this.ruleTypes()
-                  , r = this.ruleActions()
-                  , i = t.length ? t.map(e=>f.a.createElement("tr", {
-                    key: e.id
-                }, f.a.createElement("td", {
-                    className: "font-w600"
-                }, e.name), f.a.createElement("td", null, n[e.type] || e.type), f.a.createElement("td", null, this.ruleThresholdText(e)), f.a.createElement("td", null, this.ruleActionText(e)), f.a.createElement("td", null, e.remark || "-"), f.a.createElement("td", null, f.a.createElement("span", {
-                    className: this.ruleBadgeClass(e)
-                }, this.ruleBadgeText(e))), f.a.createElement("td", {
-                    className: "text-right v2-rule-card-actions"
-                }, f.a.createElement("button", {
-                    type: "button",
-                    className: "btn btn-sm btn-alt-primary mr-1 v2-rule-card-btn",
-                    onClick: ()=>this.editRule(e)
-                }, "\u7f16\u8f91\u8bbe\u7f6e"), f.a.createElement("button", {
-                    type: "button",
-                    className: "btn btn-sm btn-alt-secondary mr-1 v2-rule-card-btn",
-                    onClick: ()=>this.toggleRule(e)
-                }, e.enabled ? "\u505c\u7528\u89c4\u5219" : "\u542f\u7528\u89c4\u5219"), f.a.createElement("button", {
-                    type: "button",
-                    className: "btn btn-sm btn-alt-danger",
-                    onClick: ()=>this.dropRule(e)
-                }, "\u5220\u9664")))) : f.a.createElement("tr", null, f.a.createElement("td", {
-                    colSpan: 7,
-                    className: "text-center text-muted"
-                }, this.state.ruleLoading ? "\u52a0\u8f7d\u4e2d..." : "\u6682\u65e0\u89c4\u5219"));
                 return f.a.createElement("div", {
                     className: "v2-rule-panel"
-                }, f.a.createElement("style", null, ".v2-rule-panel{padding:16px;background:#f8fafc}.v2-rule-modal-backdrop{position:fixed!important;inset:0!important;background:rgba(15,23,42,.42);z-index:1050!important}.v2-rule-form-card{position:fixed!important;left:50%!important;top:50%!important;right:auto!important;bottom:auto!important;transform:translate(-50%,-50%)!important;width:min(760px,calc(100vw - 32px))!important;max-height:calc(100vh - 48px)!important;overflow:auto!important;border:1px solid #dbeafe;border-radius:18px;background:#fff;box-shadow:0 28px 90px rgba(15,23,42,.28);padding:16px;z-index:1060!important;margin:0!important}.v2-rule-form-card.is-hidden{display:none!important}.v2-rule-card-list{padding:0}.v2-rule-card-list table,.v2-rule-card-list tbody{display:block}.v2-rule-card-list thead{display:none}.v2-rule-card-list tbody{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}.v2-rule-card-list tr{position:relative;display:block;min-height:166px;background:#fff;border:1px solid #e5e7eb;border-radius:16px;padding:16px;box-shadow:0 6px 18px rgba(15,23,42,.035)}.v2-rule-card-list td{border:0!important;padding:0!important}.v2-rule-card-list td:before{font-size:12px;color:#8a94a6;white-space:nowrap}.v2-rule-card-list td:first-child{display:block;font-size:15px;font-weight:700;color:#111827;padding-right:104px!important;margin-bottom:8px}.v2-rule-card-list td:first-child:before,.v2-rule-card-list td:nth-child(5):before,.v2-rule-card-list td:nth-child(6):before,.v2-rule-card-list td:last-child:before{content:\"\"}.v2-rule-card-list td:nth-child(5){display:block;color:#64748b;font-size:13px;line-height:1.65;min-height:46px;margin-bottom:12px;padding-right:12px!important}.v2-rule-card-list td:nth-child(2),.v2-rule-card-list td:nth-child(3),.v2-rule-card-list td:nth-child(4){display:flex;gap:8px;align-items:center;background:#f8fafc;border-radius:10px;padding:7px 10px!important;font-size:12px;color:#475569}.v2-rule-card-list td:nth-child(2){border-radius:10px 10px 0 0}.v2-rule-card-list td:nth-child(3){border-radius:0}.v2-rule-card-list td:nth-child(4){border-radius:0 0 10px 10px;margin-bottom:10px}.v2-rule-card-list td:nth-child(2):before{content:\"\\573a\\666f\"}.v2-rule-card-list td:nth-child(3):before{content:\"\\9608\\503c\"}.v2-rule-card-list td:nth-child(4):before{content:\"\\5904\\7f6e\"}.v2-rule-card-list td:nth-child(6){position:absolute;right:14px;top:14px}.v2-rule-card-list td:nth-child(6) .badge{border-radius:10px;padding:7px 9px;border:1px solid #e5e7eb;background:#f8fafc;color:#64748b;white-space:normal;max-width:96px;line-height:1.25}.v2-rule-card-list td:nth-child(6) .badge-danger{background:#fee2e2;color:#dc2626;border-color:#fecaca}.v2-rule-card-list td:nth-child(6) .badge-warning{background:#fffbeb;color:#b45309;border-color:#fde68a}.v2-rule-card-list td:nth-child(6) .badge-info{background:#e0f2fe;color:#0369a1;border-color:#bae6fd}.v2-rule-card-list td:last-child{display:flex;justify-content:space-between;align-items:center;border-top:1px solid #eef2f7!important;margin-top:10px;padding-top:10px!important}.v2-rule-card-list .btn{margin-bottom:0}.v2-rule-card-list .btn-alt-danger{display:none}.v2-rule-card-list .btn-alt-primary,.v2-rule-card-list .btn-alt-secondary{padding:0;border:0;background:transparent;font-weight:600;box-shadow:none}.v2-rule-card-list .btn-alt-primary{color:#2563eb}.v2-rule-card-list .btn-alt-secondary{color:#0891b2}.v2-rule-card-list tbody{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(330px,1fr))!important;gap:14px!important;align-items:stretch}.v2-rule-card-list tr{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr)) auto!important;grid-auto-rows:auto!important;gap:10px!important;min-height:0!important;padding:16px!important;border-radius:14px!important;background:#fff!important;border:1px solid #e5e7eb!important;box-shadow:0 8px 18px rgba(15,23,42,.04)!important}.v2-rule-card-list td{display:block!important;min-width:0!important;margin:0!important;border:0!important;padding:0!important}.v2-rule-card-list td:first-child{grid-column:1/4;grid-row:1;font-size:15px!important;font-weight:700!important;line-height:1.4!important;color:#111827!important;padding-right:0!important;margin:0!important;word-break:break-word}.v2-rule-card-list td:nth-child(6){grid-column:4;grid-row:1;position:static!important;justify-self:end;align-self:start;right:auto!important;top:auto!important}.v2-rule-card-list td:nth-child(2){grid-column:1;grid-row:2}.v2-rule-card-list td:nth-child(3){grid-column:2;grid-row:2}.v2-rule-card-list td:nth-child(4){grid-column:3/5;grid-row:2}.v2-rule-card-list td:nth-child(2),.v2-rule-card-list td:nth-child(3),.v2-rule-card-list td:nth-child(4){display:flex!important;align-items:center;gap:6px;min-height:34px;background:#f8fafc!important;border:1px solid #eef2f7!important;border-radius:9px!important;padding:7px 9px!important;font-size:12px!important;color:#475569!important;line-height:1.2!important;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.v2-rule-card-list td:nth-child(2):before,.v2-rule-card-list td:nth-child(3):before,.v2-rule-card-list td:nth-child(4):before{flex:0 0 auto;color:#94a3b8;font-size:12px;font-weight:700}.v2-rule-card-list td:nth-child(5){grid-column:1/5;grid-row:3;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;min-height:58px!important;margin:0!important;padding:10px 12px!important;background:#fbfdff!important;border:1px solid #eef2f7!important;border-radius:10px!important;color:#64748b!important;font-size:13px!important;line-height:1.55!important}.v2-rule-card-list td:nth-child(6) .badge{display:inline-flex;align-items:center;justify-content:center;min-height:30px;max-width:none!important;white-space:nowrap!important;border-radius:9px!important;padding:6px 9px!important;font-weight:700}.v2-rule-card-list td:last-child{grid-column:1/5;grid-row:4;display:flex!important;justify-content:flex-end!important;align-items:center!important;gap:10px!important;border-top:1px solid #eef2f7!important;margin:0!important;padding-top:10px!important}.v2-rule-card-list .btn-alt-primary,.v2-rule-card-list .btn-alt-secondary{height:32px!important;padding:0 10px!important;border-radius:8px!important;background:#f8fafc!important;border:1px solid #e5e7eb!important;box-shadow:none!important}.v2-rule-card-list .btn-alt-primary{color:#2563eb!important}.v2-rule-card-list .btn-alt-secondary{color:#0891b2!important}@media(max-width:768px){.v2-rule-card-list tbody{grid-template-columns:1fr!important}.v2-rule-card-list tr{grid-template-columns:minmax(0,1fr) auto!important}.v2-rule-card-list td:first-child{grid-column:1;grid-row:1}.v2-rule-card-list td:nth-child(6){grid-column:2;grid-row:1}.v2-rule-card-list td:nth-child(2){grid-column:1/3;grid-row:2}.v2-rule-card-list td:nth-child(3){grid-column:1/3;grid-row:3}.v2-rule-card-list td:nth-child(4){grid-column:1/3;grid-row:4}.v2-rule-card-list td:nth-child(5){grid-column:1/3;grid-row:5}.v2-rule-card-list td:last-child{grid-column:1/3;grid-row:6;justify-content:space-between!important}}@media(max-width:768px){.v2-rule-form-card{width:calc(100vw - 20px)!important;max-height:calc(100vh - 24px)!important;padding:14px}}"), f.a.createElement("style", null, ".v2-rule-form-card{width:min(620px,calc(100vw - 28px))!important;padding:0!important;border:0!important;border-radius:20px!important;background:#f8fafc!important;overflow:auto!important}.v2-rule-form-card .block{display:block!important;width:100%!important;max-width:none!important;margin:0!important;background:transparent!important;box-shadow:none!important}.v2-rule-form-card .block-header{display:block!important;width:100%!important;max-width:none!important;min-height:auto!important;align-items:initial!important;justify-content:initial!important;position:sticky;top:0;z-index:3;padding:18px 22px!important;background:linear-gradient(135deg,#eff6ff,#fff)!important;border-bottom:1px solid #dbeafe!important;border-radius:20px 20px 0 0!important}.v2-rule-form-card .block-title{display:block!important;width:100%!important;max-width:none!important;font-size:18px!important;font-weight:800!important;line-height:1.35!important;color:#0f172a!important;white-space:normal!important;writing-mode:horizontal-tb!important}.v2-rule-form-card .block-header>*{display:block!important;width:100%!important;max-width:none!important;white-space:normal!important;writing-mode:horizontal-tb!important}.v2-rule-form-card .block-title small{display:block!important;margin-top:4px!important;color:#64748b!important;font-size:12px!important;font-weight:500!important;line-height:1.45!important}.v2-rule-form-card .block-content{display:block!important;width:100%!important;max-width:none!important;padding:0!important}.v2-rule-form-card .row{width:100%!important;max-width:none!important;box-sizing:border-box!important;margin:0!important;display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:14px;padding:18px;background:#f8fafc}.v2-rule-form-card .row>[class*='col-md-']{display:flex!important;flex-direction:column;gap:7px;grid-column:auto!important;max-width:none!important;flex:0 0 auto!important;width:auto!important;padding:12px!important;margin:0!important;border:1px solid #e5e7eb;border-radius:14px;background:#fff;box-shadow:0 8px 18px rgba(15,23,42,.035)}.v2-rule-form-card .row>.col-md-3{grid-column:auto!important}.v2-rule-form-card .row>.col-md-12{grid-column:1/-1}.v2-rule-form-card .row>[class*='col-md-']:before{display:block;font-size:12px;font-weight:800;color:#475569;letter-spacing:0}.v2-rule-form-card .row>[class*='col-md-']:nth-child(1):before{content:\"\\89c4\\5219\\540d\\79f0\"}.v2-rule-form-card .row>[class*='col-md-']:nth-child(2):before{content:\"\\89c4\\5219\\7c7b\\578b\"}.v2-rule-form-card .row>[class*='col-md-']:nth-child(3):before{content:\"\\5904\\7406\\52a8\\4f5c\"}.v2-rule-form-card .row>[class*='col-md-']:nth-child(4):before{content:\"\\89e6\\53d1\\9608\\503c\"}.v2-rule-form-card .row>[class*='col-md-']:nth-child(5):before{content:\"\\6267\\884c\\6392\\5e8f\"}.v2-rule-form-card .row>[class*='col-md-']:nth-child(6):before{content:\"\\89c4\\5219\\72b6\\6001\"}.v2-rule-form-card .row>[class*='col-md-']:nth-child(7):before{content:\"\\5907\\6ce8\\8bf4\\660e\"}.v2-rule-form-card .form-control{min-height:42px;border-radius:10px;border-color:#dbe3ef;background:#fff;color:#111827}.v2-rule-form-card textarea.form-control{min-height:86px;line-height:1.55}.v2-rule-form-card .row>.text-right{grid-column:1/-1!important;position:sticky;bottom:0;z-index:2;display:flex!important;flex-direction:row;justify-content:flex-end;gap:10px;border-radius:0 0 18px 18px;border:0;border-top:1px solid #e5e7eb;background:#fff!important;margin:4px -18px -18px!important;padding:14px 18px!important;box-shadow:0 -10px 24px rgba(15,23,42,.08)}.v2-rule-form-card .row>.text-right:before{content:\"\"}.v2-rule-form-card .btn{border-radius:10px;padding:9px 16px;font-weight:700}.v2-rule-form-card .btn-primary{box-shadow:0 8px 18px rgba(37,99,235,.22)}@media(max-width:768px){.v2-rule-form-card{width:calc(100vw - 20px)!important;max-height:calc(100vh - 24px)!important}.v2-rule-form-card .row{grid-template-columns:1fr;padding:14px}.v2-rule-form-card .row>[class*='col-md-']{grid-column:1/-1!important}.v2-rule-form-card .row>.text-right{margin:4px -14px -14px!important;padding:12px 14px!important}}"), this.state.ruleEditorOpen ? f.a.createElement("div", {
-                    className: "v2-rule-modal-backdrop",
-                    onClick: ()=>this.setState({
-                        ruleForm: this.defaultRuleForm(),
-                        ruleEditorOpen: !1
-                    })
-                }) : null, f.a.createElement("form", {
-                    className: this.state.ruleEditorOpen ? "v2-rule-form-card" : "v2-rule-form-card is-hidden",
-                    onSubmit: e=>this.saveRule(e)
-                }, f.a.createElement("div", {
-                    className: "v2-rule-editor"
-                }, f.a.createElement("div", {
-                    className: "v2-rule-editor-head"
-                }, f.a.createElement("h3", null, "\u7f16\u8f91\u89c4\u5219"), f.a.createElement("p", null, "\u8bbe\u7f6e\u8ba2\u9605\u62c9\u53d6\u3001UA \u573a\u666f\u548c\u51ed\u8bc1\u98ce\u63a7\u89c4\u5219\u3002")), f.a.createElement("div", {
-                    className: "v2-rule-editor-grid"
-                }, f.a.createElement("label", {
-                    className: "v2-rule-editor-field"
-                }, f.a.createElement("span", null, "\u89c4\u5219\u540d\u79f0"), f.a.createElement("input", {
-                    className: "form-control",
-                    value: e.name,
-                    onChange: e=>this.updateRuleForm("name", e.target.value),
-                    placeholder: "\u89c4\u5219\u540d\u79f0"
-                })), f.a.createElement("label", {
-                    className: "v2-rule-editor-field"
-                }, f.a.createElement("span", null, "\u89c4\u5219\u7c7b\u578b"), this.renderRuleTypeField("type", n)), f.a.createElement("label", {
-                    className: "v2-rule-editor-field"
-                }, f.a.createElement("span", null, "\u5904\u7406\u52a8\u4f5c"), this.renderRuleSelect("action", r)), f.a.createElement("label", {
-                    className: "v2-rule-editor-field"
-                }, f.a.createElement("span", null, "\u89e6\u53d1\u9608\u503c"), f.a.createElement("input", {
-                    type: "number",
-                    min: "0",
-                    className: "form-control",
-                    disabled: "node_alive_ip_over_limit" === e.type,
-                    value: e.condition_value,
-                    onChange: e=>this.updateRuleForm("condition_value", e.target.value),
-                    placeholder: "\u9608\u503c"
-                })), f.a.createElement("label", {
-                    className: "v2-rule-editor-field"
-                }, f.a.createElement("span", null, "\u6267\u884c\u6392\u5e8f"), f.a.createElement("input", {
-                    type: "number",
-                    min: "0",
-                    className: "form-control",
-                    value: e.sort,
-                    onChange: e=>this.updateRuleForm("sort", e.target.value),
-                    placeholder: "\u6392\u5e8f"
-                })), f.a.createElement("label", {
-                    className: "v2-rule-editor-field"
-                }, f.a.createElement("span", null, "\u89c4\u5219\u72b6\u6001"), f.a.createElement("input", {
-                    className: "form-control v2-rule-status-readonly",
-                    value: parseInt(e.enabled, 10) ? "\u542f\u7528" : "\u505c\u7528",
-                    readOnly: !0,
-                    disabled: !0
-                })), f.a.createElement("label", {
-                    className: "v2-rule-editor-field v2-rule-editor-wide"
-                }, f.a.createElement("span", null, "\u5907\u6ce8\u8bf4\u660e"), f.a.createElement("textarea", {
-                    className: "form-control",
-                    rows: "2",
-                    value: e.remark,
-                    onChange: e=>this.updateRuleForm("remark", e.target.value),
-                    placeholder: "\u5907\u6ce8"
-                }))), f.a.createElement("div", {
-                    className: "v2-rule-editor-actions"
-                }, f.a.createElement("button", {
-                    type: "button",
-                    className: "btn btn-alt-secondary mr-2",
-                    onClick: ()=>this.setState({
-                        ruleForm: this.defaultRuleForm(),
-                        ruleEditorOpen: !1
-                    })
-                }, "\u53d6\u6d88"), f.a.createElement("button", {
-                    type: "submit",
-                    className: "btn btn-primary",
-                    disabled: this.state.ruleSaving
-                }, this.state.ruleSaving ? "\u4fdd\u5b58\u4e2d..." : "\u4fdd\u5b58\u89c4\u5219")))), this.renderTrustedProxyEditor(), this.renderAiRiskCard(), f.a.createElement("div", {
-                    className: "v2-rule-card-list"
-                }, f.a.createElement("table", {
-                    className: "table table-vcenter mb-0"
-                }, f.a.createElement("thead", null, f.a.createElement("tr", null, f.a.createElement("th", null, "\u89c4\u5219"), f.a.createElement("th", null, "\u7c7b\u578b"), f.a.createElement("th", null, "\u9608\u503c"), f.a.createElement("th", null, "\u5904\u7406\u52a8\u4f5c"), f.a.createElement("th", null, "\u5907\u6ce8"), f.a.createElement("th", null, "\u72b6\u6001"), f.a.createElement("th", {
-                    className: "text-right"
-                }, "\u64cd\u4f5c"))), f.a.createElement("tbody", null, this.renderTrustedProxyCards(), this.renderNodeExitIpCards(), i))), this.renderNodeExitIpViewer(), this.renderRuleLogs())
+                }, f.a.createElement("style", null, ".v2-rule-panel{padding:16px;background:#f8fafc}.v2-rule-modal-backdrop{position:fixed!important;inset:0!important;background:rgba(15,23,42,.42);z-index:1050!important}.v2-rule-form-card{position:fixed!important;left:50%!important;top:50%!important;right:auto!important;bottom:auto!important;transform:translate(-50%,-50%)!important;width:min(760px,calc(100vw - 32px))!important;max-height:calc(100vh - 48px)!important;overflow:auto!important;border:1px solid #dbeafe;border-radius:18px;background:#fff;box-shadow:0 28px 90px rgba(15,23,42,.28);padding:16px;z-index:1060!important;margin:0!important}.v2-rule-form-card.is-hidden{display:none!important}.v2-rule-card-list{padding:0}.v2-rule-card-list table,.v2-rule-card-list tbody{display:block}.v2-rule-card-list thead{display:none}.v2-rule-card-list tbody{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}.v2-rule-card-list tr{position:relative;display:block;min-height:166px;background:#fff;border:1px solid #e5e7eb;border-radius:16px;padding:16px;box-shadow:0 6px 18px rgba(15,23,42,.035)}.v2-rule-card-list td{border:0!important;padding:0!important}.v2-rule-card-list td:before{font-size:12px;color:#8a94a6;white-space:nowrap}.v2-rule-card-list td:first-child{display:block;font-size:15px;font-weight:700;color:#111827;padding-right:104px!important;margin-bottom:8px}.v2-rule-card-list td:first-child:before,.v2-rule-card-list td:nth-child(5):before,.v2-rule-card-list td:nth-child(6):before,.v2-rule-card-list td:last-child:before{content:\"\"}.v2-rule-card-list td:nth-child(5){display:block;color:#64748b;font-size:13px;line-height:1.65;min-height:46px;margin-bottom:12px;padding-right:12px!important}.v2-rule-card-list td:nth-child(2),.v2-rule-card-list td:nth-child(3),.v2-rule-card-list td:nth-child(4){display:flex;gap:8px;align-items:center;background:#f8fafc;border-radius:10px;padding:7px 10px!important;font-size:12px;color:#475569}.v2-rule-card-list td:nth-child(2){border-radius:10px 10px 0 0}.v2-rule-card-list td:nth-child(3){border-radius:0}.v2-rule-card-list td:nth-child(4){border-radius:0 0 10px 10px;margin-bottom:10px}.v2-rule-card-list td:nth-child(2):before{content:\"\\573a\\666f\"}.v2-rule-card-list td:nth-child(3):before{content:\"\\9608\\503c\"}.v2-rule-card-list td:nth-child(4):before{content:\"\\5904\\7f6e\"}.v2-rule-card-list td:nth-child(6){position:absolute;right:14px;top:14px}.v2-rule-card-list td:nth-child(6) .badge{border-radius:10px;padding:7px 9px;border:1px solid #e5e7eb;background:#f8fafc;color:#64748b;white-space:normal;max-width:96px;line-height:1.25}.v2-rule-card-list td:nth-child(6) .badge-danger{background:#fee2e2;color:#dc2626;border-color:#fecaca}.v2-rule-card-list td:nth-child(6) .badge-warning{background:#fffbeb;color:#b45309;border-color:#fde68a}.v2-rule-card-list td:nth-child(6) .badge-info{background:#e0f2fe;color:#0369a1;border-color:#bae6fd}.v2-rule-card-list td:last-child{display:flex;justify-content:space-between;align-items:center;border-top:1px solid #eef2f7!important;margin-top:10px;padding-top:10px!important}.v2-rule-card-list .btn{margin-bottom:0}.v2-rule-card-list .btn-alt-danger{display:none}.v2-rule-card-list .btn-alt-primary,.v2-rule-card-list .btn-alt-secondary{padding:0;border:0;background:transparent;font-weight:600;box-shadow:none}.v2-rule-card-list .btn-alt-primary{color:#2563eb}.v2-rule-card-list .btn-alt-secondary{color:#0891b2}.v2-rule-card-list tbody{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(330px,1fr))!important;gap:14px!important;align-items:stretch}.v2-rule-card-list tr{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr)) auto!important;grid-auto-rows:auto!important;gap:10px!important;min-height:0!important;padding:16px!important;border-radius:14px!important;background:#fff!important;border:1px solid #e5e7eb!important;box-shadow:0 8px 18px rgba(15,23,42,.04)!important}.v2-rule-card-list td{display:block!important;min-width:0!important;margin:0!important;border:0!important;padding:0!important}.v2-rule-card-list td:first-child{grid-column:1/4;grid-row:1;font-size:15px!important;font-weight:700!important;line-height:1.4!important;color:#111827!important;padding-right:0!important;margin:0!important;word-break:break-word}.v2-rule-card-list td:nth-child(6){grid-column:4;grid-row:1;position:static!important;justify-self:end;align-self:start;right:auto!important;top:auto!important}.v2-rule-card-list td:nth-child(2){grid-column:1;grid-row:2}.v2-rule-card-list td:nth-child(3){grid-column:2;grid-row:2}.v2-rule-card-list td:nth-child(4){grid-column:3/5;grid-row:2}.v2-rule-card-list td:nth-child(2),.v2-rule-card-list td:nth-child(3),.v2-rule-card-list td:nth-child(4){display:flex!important;align-items:center;gap:6px;min-height:34px;background:#f8fafc!important;border:1px solid #eef2f7!important;border-radius:9px!important;padding:7px 9px!important;font-size:12px!important;color:#475569!important;line-height:1.2!important;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.v2-rule-card-list td:nth-child(2):before,.v2-rule-card-list td:nth-child(3):before,.v2-rule-card-list td:nth-child(4):before{flex:0 0 auto;color:#94a3b8;font-size:12px;font-weight:700}.v2-rule-card-list td:nth-child(5){grid-column:1/5;grid-row:3;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;min-height:58px!important;margin:0!important;padding:10px 12px!important;background:#fbfdff!important;border:1px solid #eef2f7!important;border-radius:10px!important;color:#64748b!important;font-size:13px!important;line-height:1.55!important}.v2-rule-card-list td:nth-child(6) .badge{display:inline-flex;align-items:center;justify-content:center;min-height:30px;max-width:none!important;white-space:nowrap!important;border-radius:9px!important;padding:6px 9px!important;font-weight:700}.v2-rule-card-list td:last-child{grid-column:1/5;grid-row:4;display:flex!important;justify-content:flex-end!important;align-items:center!important;gap:10px!important;border-top:1px solid #eef2f7!important;margin:0!important;padding-top:10px!important}.v2-rule-card-list .btn-alt-primary,.v2-rule-card-list .btn-alt-secondary{height:32px!important;padding:0 10px!important;border-radius:8px!important;background:#f8fafc!important;border:1px solid #e5e7eb!important;box-shadow:none!important}.v2-rule-card-list .btn-alt-primary{color:#2563eb!important}.v2-rule-card-list .btn-alt-secondary{color:#0891b2!important}@media(max-width:768px){.v2-rule-card-list tbody{grid-template-columns:1fr!important}.v2-rule-card-list tr{grid-template-columns:minmax(0,1fr) auto!important}.v2-rule-card-list td:first-child{grid-column:1;grid-row:1}.v2-rule-card-list td:nth-child(6){grid-column:2;grid-row:1}.v2-rule-card-list td:nth-child(2){grid-column:1/3;grid-row:2}.v2-rule-card-list td:nth-child(3){grid-column:1/3;grid-row:3}.v2-rule-card-list td:nth-child(4){grid-column:1/3;grid-row:4}.v2-rule-card-list td:nth-child(5){grid-column:1/3;grid-row:5}.v2-rule-card-list td:last-child{grid-column:1/3;grid-row:6;justify-content:space-between!important}}@media(max-width:768px){.v2-rule-form-card{width:calc(100vw - 20px)!important;max-height:calc(100vh - 24px)!important;padding:14px}}"), f.a.createElement("style", null, ".v2-rule-form-card{width:min(620px,calc(100vw - 28px))!important;padding:0!important;border:0!important;border-radius:20px!important;background:#f8fafc!important;overflow:auto!important}.v2-rule-form-card .block{display:block!important;width:100%!important;max-width:none!important;margin:0!important;background:transparent!important;box-shadow:none!important}.v2-rule-form-card .block-header{display:block!important;width:100%!important;max-width:none!important;min-height:auto!important;align-items:initial!important;justify-content:initial!important;position:sticky;top:0;z-index:3;padding:18px 22px!important;background:linear-gradient(135deg,#eff6ff,#fff)!important;border-bottom:1px solid #dbeafe!important;border-radius:20px 20px 0 0!important}.v2-rule-form-card .block-title{display:block!important;width:100%!important;max-width:none!important;font-size:18px!important;font-weight:800!important;line-height:1.35!important;color:#0f172a!important;white-space:normal!important;writing-mode:horizontal-tb!important}.v2-rule-form-card .block-header>*{display:block!important;width:100%!important;max-width:none!important;white-space:normal!important;writing-mode:horizontal-tb!important}.v2-rule-form-card .block-title small{display:block!important;margin-top:4px!important;color:#64748b!important;font-size:12px!important;font-weight:500!important;line-height:1.45!important}.v2-rule-form-card .block-content{display:block!important;width:100%!important;max-width:none!important;padding:0!important}.v2-rule-form-card .row{width:100%!important;max-width:none!important;box-sizing:border-box!important;margin:0!important;display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:14px;padding:18px;background:#f8fafc}.v2-rule-form-card .row>[class*='col-md-']{display:flex!important;flex-direction:column;gap:7px;grid-column:auto!important;max-width:none!important;flex:0 0 auto!important;width:auto!important;padding:12px!important;margin:0!important;border:1px solid #e5e7eb;border-radius:14px;background:#fff;box-shadow:0 8px 18px rgba(15,23,42,.035)}.v2-rule-form-card .row>.col-md-3{grid-column:auto!important}.v2-rule-form-card .row>.col-md-12{grid-column:1/-1}.v2-rule-form-card .row>[class*='col-md-']:before{display:block;font-size:12px;font-weight:800;color:#475569;letter-spacing:0}.v2-rule-form-card .row>[class*='col-md-']:nth-child(1):before{content:\"\\89c4\\5219\\540d\\79f0\"}.v2-rule-form-card .row>[class*='col-md-']:nth-child(2):before{content:\"\\89c4\\5219\\7c7b\\578b\"}.v2-rule-form-card .row>[class*='col-md-']:nth-child(3):before{content:\"\\5904\\7406\\52a8\\4f5c\"}.v2-rule-form-card .row>[class*='col-md-']:nth-child(4):before{content:\"\\89e6\\53d1\\9608\\503c\"}.v2-rule-form-card .row>[class*='col-md-']:nth-child(5):before{content:\"\\6267\\884c\\6392\\5e8f\"}.v2-rule-form-card .row>[class*='col-md-']:nth-child(6):before{content:\"\\89c4\\5219\\72b6\\6001\"}.v2-rule-form-card .row>[class*='col-md-']:nth-child(7):before{content:\"\\5907\\6ce8\\8bf4\\660e\"}.v2-rule-form-card .form-control{min-height:42px;border-radius:10px;border-color:#dbe3ef;background:#fff;color:#111827}.v2-rule-form-card textarea.form-control{min-height:86px;line-height:1.55}.v2-rule-form-card .row>.text-right{grid-column:1/-1!important;position:sticky;bottom:0;z-index:2;display:flex!important;flex-direction:row;justify-content:flex-end;gap:10px;border-radius:0 0 18px 18px;border:0;border-top:1px solid #e5e7eb;background:#fff!important;margin:4px -18px -18px!important;padding:14px 18px!important;box-shadow:0 -10px 24px rgba(15,23,42,.08)}.v2-rule-form-card .row>.text-right:before{content:\"\"}.v2-rule-form-card .btn{border-radius:10px;padding:9px 16px;font-weight:700}.v2-rule-form-card .btn-primary{box-shadow:0 8px 18px rgba(37,99,235,.22)}@media(max-width:768px){.v2-rule-form-card{width:calc(100vw - 20px)!important;max-height:calc(100vh - 24px)!important}.v2-rule-form-card .row{grid-template-columns:1fr;padding:14px}.v2-rule-form-card .row>[class*='col-md-']{grid-column:1/-1!important}.v2-rule-form-card .row>.text-right{margin:4px -14px -14px!important;padding:12px 14px!important}}"),
+                    this.renderTrustedProxyEditor(), this.renderAiRiskCard(),
+                    f.a.createElement(SubscriptionBoard, {key:this.state.ruleEpoch, types:this.ruleTypes(), score:this.state.activeScore},
+                        this.renderTrustedProxyCards(), this.renderNodeExitIpCards()),
+                    this.renderNodeExitIpViewer())
+
             }
             set(e, t, n) {
                 var r = this.props.config;
@@ -116081,6 +115715,244 @@
         }),
         n("gRqi")(v)
     },
+    subscriptionExitView: function(module, exports, require) {
+        "use strict";
+        const React = require("q1tI"), h = React.createElement;
+        const state = row => row.source === "grace" ? "grace" : row.reported ? "report" : "dns";
+        const label = {report:"心跳正常", grace:"保护中", dns:"仅 DNS 解析"};
+        function info(page) {
+            const data = (page.state.aiConfig || {}).node_exit_ips || {};
+            const rows = data.records || [];
+            const counts = {report:0, grace:0, dns:0};
+            rows.forEach(row=>counts[state(row)]++);
+            const total = counts.report + counts.grace;
+            return {rows, counts, total, summary:"心跳正常 "+counts.report+" · 保护中 "+counts.grace+" · 仅解析 "+counts.dns};
+        }
+        exports.card = page => {
+            const {rows, counts, total, summary} = info(page);
+            const recent = rows.filter(row=>state(row)!=="dns").slice(0,3)
+                .map(row=>row.ip+" "+(row.node_name || "")).join("；");
+            return h("tr",{className:"v2-node-exit-fixed-card",key:"node-exit-ip-config"},
+                h("td",{className:"font-w600"},"节点出口 IP"),
+                h("td",null,"节点上报"),h("td",null,total),h("td",null,"出口放行"),
+                h("td",null,summary,recent && h("div",null,recent)),
+                h("td",null,h("span",{className:"badge "+(total?"badge-info":"badge-warning")},
+                    total ? "放行 "+total+" 个" : counts.dns ? "等待心跳" : "暂无上报")),
+                h("td",{className:"text-right v2-rule-card-actions v2-node-exit-actions"},
+                    h("button",{type:"button",className:"btn btn-sm btn-alt-primary v2-rule-card-btn",
+                        onClick:()=>{page.setState({nodeExitViewer:true});page.fetchAiConfig()}},"查看详情")));
+        };
+        exports.viewer = page => {
+            if (!page.state.nodeExitViewer) return null;
+            const {rows, summary} = info(page);
+            const close = ()=>page.setState({nodeExitViewer:false});
+            return h(React.Fragment,null,h("div",{className:"v2-rule-modal-backdrop",onClick:close}),
+                h("div",{className:"v2-node-exit-viewer",role:"dialog","aria-label":"节点出口 IP"},
+                    h("div",{className:"v2-trusted-proxy-head"},h("h3",null,"节点出口 IP"),h("p",null,summary)),
+                    h("div",{className:"v2-node-exit-body"},rows.length ? rows.map(row=>{
+                        const kind = state(row);
+                        return h("div",{key:row.ip,className:"v2-node-exit-row","data-state":kind},
+                            h("div",null,h("strong",null,row.ip),h("span",null,row.node_name || row.node_id || "-")),
+                            h("div",null,h("label",null,"上报代理 IP"),h("span",null,kind==="dns"?"-":row.proxy_ip || "-")),
+                            h("div",null,h("label",null,"最后上报"),h("span",null,
+                                kind==="dns"?"未上报":page.formatRuleTime(row.last_seen_at))),
+                            h("div",{className:"sr-exit-state"},label[kind],h("small",null,kind==="dns"?"未放行":"已放行")));
+                    }) : h("div",{className:"v2-node-exit-empty"},"暂无节点出口 IP")),
+                    h("div",{className:"v2-trusted-proxy-actions"},
+                        h("button",{type:"button",className:"btn btn-alt-primary",onClick:()=>page.fetchAiConfig()},"刷新状态"),
+                        h("button",{type:"button",className:"btn btn-alt-secondary",onClick:close},"关闭"))));
+        };
+    },
+    subscriptionRuleBoard: function(module, exports, require) {
+        "use strict";
+        const React = require("q1tI"), h = React.createElement, api = require("t3Un");
+        const online = "node_alive_ip_over_limit";
+        const categories = {
+            "订阅频率": ["pull_frequency", "ip_spread", "ip_multi_user"],
+            "账号共享": [online],
+            "异常访问": ["direct_ip_host", "head_method_probe", "ua_scanner", "ua_browser", "ua_social", "ua_vendor", "ua_cli_fetch", "ua_api_fetch", "empty_user_agent", "ua_blacklist"],
+            "订阅泄露": ["ua_converter", "converter_query", "header_browser_context", "flag_ua_mismatch", "untrusted_proxy_header"]
+        };
+        const actions = {no_nodes:"拦截", ai_review:"AI 审查", audit:"仅记录", reset_subscribe:"重置订阅"};
+        const metrics = {hits:"命中", blocked:"拦截", users:"用户", resets:"重置"};
+        const units = {pull_frequency:"次", ip_spread:"个 IP", ip_multi_user:"个用户", [online]:"个 IP"};
+        const danger = r => r.action === "reset_subscribe" || (r.type === online && r.action === "ai_review");
+        const normalize = a => ({block:"no_nodes", empty_subscription:"no_nodes", rate_limit:"no_nodes", record:"audit", notify_admin:"audit"})[a] || a;
+        const time = stamp => stamp ? new Date(Number(stamp)*1000).toLocaleString("zh-CN", {
+            timeZone:"Asia/Shanghai", hour12:false, month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit"
+        }) : "暂无";
+        const endpoint = suffix => "/" + window.settings.secure_path + "/rule/" + suffix;
+        function description(r, score) {
+            if (r.type === online) {
+                const effect = {ai_review:score === null ? "AI 审查未启用" : score === undefined ? "等待审查配置" :
+                        "AI 判定拦截且风险分达到 " + Math.max(90, Math.min(100, Number(score))) + " 才重置，24 小时内不重复重置",
+                    reset_subscribe:"触发后重置，24 小时内不重复重置", no_nodes:"暂停下发 10 分钟", audit:"只记录，不影响订阅"};
+                return "连续超限满 5 分钟，且至少 3 组网络持续在线。" + effect[r.action];
+            }
+            if (r.type === "pull_frequency" && r.action === "no_nodes") return "首次限流 5 分钟，持续高频请求最长可限流 24 小时";
+            if (r.type === "ip_multi_user") return "按真实来源 IP 统计，已识别的节点出口单独放行";
+            return {ip_spread:"统计 10 分钟内的不同来源 IP，不计已放行的节点出口", direct_ip_host:"使用 IP、本机地址或空主机名访问",
+                flag_ua_mismatch:"请求参数与客户端标识不一致", header_browser_context:"非已知代理客户端携带浏览器请求头",
+                ua_browser:"识别浏览器访问", ua_social:"识别社交应用内置浏览器",
+                head_method_probe:"识别订阅接口的探测请求", ua_scanner:"识别已知的扫描器特征", ua_cli_fetch:"识别命令行下载工具",
+                ua_api_fetch:"保留 Go 默认请求头兼容例外", ua_vendor:"识别厂商和电商应用的内置浏览器", empty_user_agent:"请求中没有客户端标识",
+                ua_converter:"识别常见订阅转换工具", converter_query:"识别订阅转换请求中的特征参数",
+                untrusted_proxy_header:"来源不在可信代理列表，但携带转发头", ua_blacklist:"没有更具体匹配时才使用这条规则"
+            }[r.type] || "";
+        }
+        function outcome(row) {
+            if (row.reason === "node_exit_ip_bypass") {
+                const result = row.matched_value || "";
+                if (/^exit:http:[1-5]\d{2}$/.test(result)) return "未下发 · HTTP " + result.slice(-3);
+                return ({"exit:generated":"已生成响应","exit:no_nodes":"无可用节点","exit:empty":"响应为空",
+                    "exit:probe":"仅检查"})[result] || "下发结果未知";
+            }
+            if (row.reset_result) return {ok:"已重置凭据", failed:"重置失败", cooldown:"冷却期未重置"}[row.reset_result] || "重置未确认";
+            if (row.action === "reset_subscribe" || (row.rule_type === online && row.ai_decision === "block")) return "重置未确认";
+            if (row.ai_decision === "pending") return "待审查";
+            if (row.ai_decision === "block") return "审查拦截";
+            if (row.ai_decision === "allow") return "审查放行";
+            return {audit:"仅记录", no_nodes:"拦截", ai_review:"审查结果未知"}[normalize(row.action)] || "未确认";
+        }
+        module.exports = class RuleBoard extends React.Component {
+            constructor(props) {
+                super(props);
+                this.state = {rules:[], group:"全部", stats:null, rows:[], filter:{}, busy:false, loading:true};
+                this.pending = 0;
+            }
+            componentDidMount() {
+                this.load({}, true);
+            }
+            componentWillUnmount() {
+                this.pending++;
+                this.closed = true;
+            }
+            async load(filter, refresh, more) {
+                const id = ++this.pending;
+                const params = new URLSearchParams({board:"1", ...filter});
+                if (more) params.set("before", this.state.rows[this.state.rows.length-1].id);
+                this.setState({loading:true, error:"", filter, ...(!more && {rows:[], more:false})});
+                try {
+                    const [logs, list] = await Promise.all([api.a(endpoint("logs?"+params)), refresh && api.a(endpoint("fetch"))]);
+                    if (id !== this.pending) return;
+                    if (!logs || logs.code !== 200 || !logs.data || !Array.isArray(logs.data.rows) ||
+                        (refresh && (!list || list.code !== 200 || !Array.isArray(list.data)))) throw new Error();
+                    const d = logs.data;
+                    this.setState({loading:false, rows:more ? this.state.rows.concat(d.rows) : d.rows, stats:d.stats,
+                        ...(refresh && {stale:false}),
+                        bypassed:d.bypassed, more:d.more, ...(refresh && {rules:list.data.map(r=>({...r,action:normalize(r.action)}))})});
+                } catch (_) {
+                    if (id === this.pending) this.setState({loading:false, ...(refresh && {stale:true}), error:"规则数据读取失败，请刷新重试"});
+                }
+            }
+            inspect(rule, metric) {
+                const filter = rule ? {rule_id:rule.id} : {};
+                if (metric) Object.assign(filter, {metric, today:1});
+                if (this.state.busy || this.state.loading || this.state.stale) return;
+                this.load(filter, false);
+                this.logs.focus({preventScroll:true});
+                this.logs.scrollIntoView({block:"start"});
+            }
+            async change(route, rule) {
+                if (this.state.busy || this.state.loading || this.state.stale) return;
+                const save = route === "save";
+                const activating = !save && !Number(rule.enabled);
+                if (danger(rule) && (save || activating) && !window.confirm(
+                    (save ? "确认保存" : "确认启用") + "「" + rule.name + "」？\n" +
+                    (rule.action === "ai_review" ? "审查判定高风险后" : "命中后") +
+                    "将重置订阅链接和 UUID，原凭据将失效。")) return;
+                if (!save && !activating && !window.confirm("确认停用「" + rule.name + "」？")) return;
+                this.setState({busy:true, error:"", formError:""});
+                try {
+                    const result = await api.b(endpoint(route), save ? {
+                        id:rule.id, action:rule.action, enabled:rule.enabled, sort:Number(rule.sort),
+                        condition_value:units[rule.type] ? Number(rule.condition_value) : null,
+                        ...(rule.type !== online && rule.type !== "ua_api_fetch" && {remark:rule.remark})
+                    } : {id:rule.id});
+                    if (this.closed) return;
+                    if (!result || result.code !== 200) throw new Error();
+                    if (save) this.dialog.close();
+                    this.setState({busy:false, editing:null});
+                    this.load(this.state.filter,true);
+                } catch (_) {
+                    if (!this.closed) this.setState({busy:false, [save?"formError":"error"]:"未能保存规则，请刷新后重试"});
+                }
+            }
+            editor() {
+                const r = this.state.editing, busy = this.state.busy;
+                const update = (key, value)=>this.setState({editing:{...r,[key]:value}});
+                const numeric = (key, min)=>h("input",{type:"number",min,required:true,step:1,max:2147483647,
+                    value:r[key],onChange:e=>update(key,e.target.value)});
+                const locked = r && [online,"ua_api_fetch"].includes(r.type);
+                return h("dialog",{className:"sr-editor",ref:el=>this.dialog=el,
+                    onCancel:e=>{if(busy)e.preventDefault()},onClose:()=>this.setState({editing:null}),"aria-labelledby":"sr-edit-title"},
+                    r && h("form",{onSubmit:e=>{e.preventDefault();this.change("save",r)}},
+                        h("h3",{id:"sr-edit-title"},this.props.types[r.type] || r.name),
+                        h("div",{className:"sr-fields"},
+                            units[r.type] && h("label",null,"超过阈值（"+units[r.type]+"）",numeric("condition_value",1)),
+                            h("label",null,"排序",numeric("sort",0))),
+                        h("fieldset",null,h("legend",null,"处理动作"),h("div",{className:"sr-choices"},
+                            Object.keys(actions).map(k=>h("button",{key:k,type:"button","aria-pressed":r.action===k,onClick:()=>update("action",k)},actions[k])))),
+                        h("p",{className:danger(r)?"sr-risk":""},description(r,this.props.score)),
+                        !locked && h("details",null,h("summary",null,"内部备注"),h("textarea",{"aria-label":"内部备注",rows:3,maxLength:1024,value:r.remark || "",onChange:e=>update("remark",e.target.value)})),
+                        this.state.formError && h("p",{role:"alert"},this.state.formError),
+                        h("footer",null,h("button",{type:"button",disabled:busy,onClick:()=>this.dialog.close()},"取消"),
+                            h("button",{type:"submit",disabled:busy,className:"sr-primary"},busy?"保存中…":"保存规则"))));
+            }
+            card(r) {
+                const s=this.state, data=s.stats && s.stats[r.id] || {}, active=!!Number(r.enabled);
+                const risk=danger(r);
+                const action = actions[r.action];
+                return h("article",{className:"sr-card"+(active?"":" is-disabled"),key:r.id,"data-type":r.type},
+                    h("header",null,h("h4",null,r.name),h("button",{type:"button",role:"switch","aria-label":r.name,
+                        title:active?"停用规则":"启用规则","aria-checked":active,disabled:s.busy||s.loading||s.stale,onClick:()=>this.change("show",r)})),
+                    h("div",{className:"sr-policy"},h("span",{className:risk?"sr-risk":"sr-"+r.action},action),
+                        risk && r.action==="ai_review" && h("span",{className:"sr-risk"},"高风险重置")),
+                    h("p",null,description(r,this.props.score)),
+                    h("div",{className:"sr-numbers"},["hits","blocked","users","resets"].map(k=>
+                        h("button",{key:k,type:"button",disabled:s.busy||s.loading||s.stale,title:"今日"+metrics[k],onClick:()=>this.inspect(r,k)},
+                            h("strong",null,s.stats ? Number(data[k] || 0) : "—"), k==="hits"?"今日命中":metrics[k]))),
+                    h("footer",null,h("button",{type:"button",disabled:s.busy||s.loading||s.stale,onClick:()=>this.inspect(r)},data.last_hit?"最近 "+time(data.last_hit):"暂无命中"),
+                        h("button",{type:"button",disabled:s.busy||s.loading||s.stale,onClick:()=>this.setState({editing:{...r},formError:""},()=>this.dialog.showModal())},"编辑设置")));
+            }
+            history() {
+                const {rows,loading,filter,rules,bypassed,more}=this.state;
+                const rule=rules.find(r=>r.id===filter.rule_id);
+                const bypass=filter.metric==="bypass";
+                const label=bypass?"今日节点出口 IP 豁免":rule ? rule.name+(filter.today?" · 今日"+metrics[filter.metric]:"") : "最近命中";
+                return h("section",{className:"sr-history",tabIndex:-1,ref:el=>this.logs=el},
+                    h("header",null,h("h4",null,label),
+                        h("button",{type:"button","aria-pressed":!filter.rule_id&&!bypass,onClick:()=>this.inspect(null)},"全部命中"),
+                        h("button",{type:"button","aria-pressed":bypass,onClick:()=>this.inspect(null,"bypass")},"今日出口豁免 "+(bypassed == null ? "—" : bypassed))),
+                    h("div",{className:"sr-scroll"},h("table",null,h("thead",null,h("tr",null,
+                        ["时间","用户","规则","结果","来源 IP","依据","客户端"].map(t=>h("th",{key:t},t)))),
+                        h("tbody",null,rows.map(r=>h("tr",{key:r.id},
+                            h("td",null,time(r.created_at)),h("td",null,r.user && r.user.email || "ID "+r.user_id),
+                            h("td",null,this.props.types[r.rule_type] || r.rule_type),
+                            h("td",null,outcome(r)),h("td",null,r.client_ip, r.proxy_ip && r.proxy_ip!==r.client_ip && h("small",null,"  via "+r.proxy_ip)),
+                            h("td",null,r.reason==="node_exit_ip_bypass"?"节点出口，跳过同 IP 多用户检查":
+                                (r.ai_score!=null && r.ai_decision ? r.ai_score+" 分 · " : "")+(r.ai_reason || r.matched_value || r.reason)),
+                            h("td",{title:r.user_agent||""},(r.user_agent||"").slice(0,64))))))),
+                    !rows.length && h("p",null,loading?"读取中…":this.state.error || "暂无记录"),
+                    more && h("button",{type:"button",disabled:loading,onClick:()=>this.load(filter,false,true)},loading?"读取中…":"加载更多"));
+            }
+            render() {
+                const s=this.state, group=s.group, rules=s.rules;
+                const categoriesFor = r => Object.keys(categories).find(k=>categories[k].includes(r.type)) || "异常访问";
+                const list = group==="全部" ? rules : rules.filter(r=>categoriesFor(r)===group);
+                return h("div",{className:"sr-board"},
+                    h("header",null,h("h3",null,"订阅规则"),h("span",null,"已启用 "+rules.filter(r=>Number(r.enabled)).length+" / "+rules.length),
+                        h("button",{type:"button",disabled:s.loading||s.busy,onClick:()=>this.load(s.filter,true)},"刷新")),
+                    h("nav",{"aria-label":"规则分类"},["全部",...Object.keys(categories),"信任配置"].map(k=>
+                        h("button",{key:k,type:"button","aria-pressed":group===k,onClick:()=>this.setState({group:k})},k))),
+                    s.error && h("p",{role:"alert"},s.error),
+                    (group==="全部"||group==="信任配置") && h("div",{className:"sr-trust"},
+                        h("table",{className:"table table-vcenter mb-0"},h("tbody",null,this.props.children))),
+                    h("div",{className:"sr-grid"},list.map(r=>this.card(r))),
+                    this.history(),this.editor());
+            }
+        };
+    },
     rulepage: function(e, t, n) {
         "use strict";
         n.r(t);
@@ -116108,22 +115980,13 @@
             untrusted_proxy_header: "\u4e0d\u53ef\u4fe1\u4ee3\u7406\u5934",
             ua_blacklist: "UA\u9ed1\u540d\u5355\u515c\u5e95",
             empty_user_agent: "\u7a7a UA / \u4f2a\u88c5 UA"
-        }
-          , l = {
-            no_nodes: "\u62e6\u622a",
-            reset_subscribe: "\u91cd\u7f6e\u8ba2\u9605",
-            ai_review: "AI\u5ba1\u67e5",
-            audit: "\u6807\u8bb0\u5ba1\u6838"
         };
+        const SubscriptionBoard = n("subscriptionRuleBoard");
         class c extends i.a.Component {
             constructor(e) {
                 super(e),
                 this.state = {
-                    rules: [],
-                    loading: !1,
-                    saving: !1,
-                    editorOpen: !1,
-                    form: this.defaultForm(),
+                    ruleEpoch: 0,
                     aiConfig: this.defaultAiConfig(),
                     aiSaving: !1,
                     aiRunning: !1,
@@ -116161,20 +116024,7 @@
                     has_api_key: !1
                 }
             }
-            defaultForm() {
-                return {
-                    id: null,
-                    name: "",
-                    type: "pull_frequency",
-                    condition_value: 60,
-                    action: "no_nodes",
-                    enabled: 0,
-                    sort: 0,
-                    remark: ""
-                }
-            }
             componentDidMount() {
-                this.fetchRules(),
                 this.deferRulePageWork(()=>{
                     this.fetchAiConfig(),
                     this.fetchAiRejections()
@@ -116190,23 +116040,10 @@
                     timeout: 800
                 }) : window.requestAnimationFrame ? window.requestAnimationFrame(()=>setTimeout(t, 60)) : setTimeout(t, 80)
             }
-            fetchRules() {
-                this.setState({
-                    loading: !0
-                }),
-                Object(a["a"])("/" + window.settings.secure_path + "/rule/fetch").then(e=>{
-                    this.setState({
-                        loading: !1
-                    }),
-                    e && 200 === e.code && this.setState({
-                        rules: e.data || []
-                    })
-                }
-                )
-            }
             fetchAiConfig() {
                 Object(a["a"])("/" + window.settings.secure_path + "/rule/ai/config").then(e=>{
                     e && 200 === e.code && this.setState({
+                        activeScore: e.data && Number(e.data.enable) ? e.data.block_score : null,
                         aiConfig: Object.assign({}, this.defaultAiConfig(), e.data || {}, {
                             api_key: ""
                         })
@@ -116250,6 +116087,7 @@
                         aiSaving: !1
                     }),
                     e && 200 === e.code ? this.setState({
+                        activeScore: e.data && Number(e.data.enable) ? e.data.block_score : null,
                         aiConfig: Object.assign({}, this.defaultAiConfig(), e.data || {}, {
                             api_key: ""
                         }),
@@ -116270,6 +116108,7 @@
                         aiSaving: !1
                     }),
                     e && 200 === e.code ? this.setState({
+                        activeScore: e.data && Number(e.data.enable) ? e.data.block_score : null,
                         aiConfig: Object.assign({}, this.defaultAiConfig(), e.data || {}, {
                             api_key: ""
                         }),
@@ -116338,6 +116177,7 @@
                     }),
                     e && 200 === e.code ? (this.setState({
                         aiRejections: [],
+                        ruleEpoch: this.state.ruleEpoch + 1,
                         aiAnalysis: null
                     }),
                     this.fetchAiRejections()) : this.setState({
@@ -116345,115 +116185,6 @@
                     })
                 }
                 ))
-            }
-            updateForm(e, t) {
-                var n = Object.assign({}, this.state.form);
-                n[e] = t,
-                this.setState({
-                    form: n
-                })
-            }
-            scrollEditor() {
-            }
-            openForm() {
-                this.setState({
-                    form: this.defaultForm(),
-                    editorOpen: !0
-                })
-            }
-            saveRule(e) {
-                e && e.preventDefault();
-                var t = Object.assign({}, this.state.form);
-                "node_alive_ip_over_limit" === t.type && (t.condition_value = 8,
-                t.action = "ai_review"),
-                t.condition_value = "" === t.condition_value || null === t.condition_value ? null : parseInt(t.condition_value, 10),
-                t.sort = parseInt(t.sort || 0, 10),
-                t.enabled = parseInt(t.enabled || 0, 10),
-                this.setState({
-                    saving: !0
-                }),
-                Object(a["b"])("/" + window.settings.secure_path + "/rule/save", t).then(e=>{
-                    this.setState({
-                        saving: !1
-                    }),
-                    e && 200 === e.code && (this.setState({
-                        form: this.defaultForm(),
-                        editorOpen: !1
-                    }),
-                    this.fetchRules())
-                }
-                )
-            }
-            editRule(e) {
-                this.setState({
-                    form: {
-                        id: e.id,
-                        name: e.name || "",
-                        type: e.type || "pull_frequency",
-                        condition_value: "node_alive_ip_over_limit" === e.type ? 8 : null === e.condition_value || void 0 === e.condition_value ? "" : e.condition_value,
-                        action: "node_alive_ip_over_limit" === e.type ? "ai_review" : ["rate_limit", "empty_subscription", "block"].indexOf(e.action) > -1 ? "no_nodes" : ["record", "notify_admin"].indexOf(e.action) > -1 ? "audit" : e.action || "no_nodes",
-                        enabled: e.enabled ? 1 : 0,
-                        sort: e.sort || 0,
-                        remark: e.remark || ""
-                    },
-                    editorOpen: !0
-                })
-            }
-            toggleRule(e) {
-                Object(a["b"])("/" + window.settings.secure_path + "/rule/show", {
-                    id: e.id
-                }).then(e=>{
-                    e && 200 === e.code && this.fetchRules()
-                }
-                )
-            }
-            dropRule(e) {
-                window.confirm("\u786e\u8ba4\u5220\u9664\u8fd9\u6761\u89c4\u5219\uff1f") && Object(a["b"])("/" + window.settings.secure_path + "/rule/drop", {
-                    id: e.id
-                }).then(e=>{
-                    e && 200 === e.code && this.fetchRules()
-                }
-                )
-            }
-            renderSelect(e, t) {
-                if ("action" === e && "node_alive_ip_over_limit" === this.state.form.type)
-                    return i.a.createElement("input", {
-                        className: "form-control",
-                        value: "8\u4e2a\u4ee5\u4e0aAI\u5ba1\u67e5\uff0c15\u4e2a\u4ee5\u4e0a\u91cd\u7f6e\u8ba2\u9605",
-                        readOnly: !0,
-                        disabled: !0
-                    });
-                if ("action" === e)
-                    return i.a.createElement("div", {
-                        className: "v2-rule-action-picker"
-                    }, Object.keys(t).map(n=>i.a.createElement("button", {
-                        type: "button",
-                        key: n,
-                        className: this.state.form[e] === n ? "v2-rule-action-option is-active" : "v2-rule-action-option",
-                        onClick: ()=>this.updateForm(e, n)
-                    }, t[n])));
-                return i.a.createElement("select", {
-                    className: "form-control",
-                    value: this.state.form[e],
-                    onChange: t=>this.updateForm(e, t.target.value)
-                }, Object.keys(t).map(e=>i.a.createElement("option", {
-                    value: e,
-                    key: e
-                }, t[e])))
-            }
-            renderRuleTypeField(e, t) {
-                return this.state.form.id ? i.a.createElement("input", {
-                    className: "form-control",
-                    value: t[this.state.form[e]] || this.state.form[e],
-                    readOnly: !0,
-                    disabled: !0
-                }) : this.renderSelect(e, t)
-            }
-            ruleThresholdText(e) {
-                return "node_alive_ip_over_limit" === e.type ? "8 / 15" : null === e.condition_value || void 0 === e.condition_value ? "-" : e.condition_value
-            }
-            ruleActionText(e) {
-                return "node_alive_ip_over_limit" === e.type ? "AI\u5ba1\u67e5 / \u91cd\u7f6e\u8ba2\u9605" : l[e.action] || e.action
             }
             formatRuleTime(e) {
                 var t = parseInt(e || 0, 10);
@@ -116482,23 +116213,6 @@
             formatAiRejectionReason(e) {
                 var t = e.ai_reason || e.reason || "-";
                 return (t || "-").replace(/建议重置订阅凭证/g, "已拒绝下发订阅，需重置订阅凭证").replace(/建议重置订阅/g, "已拒绝下发订阅，需重置订阅凭证").replace(/建议重置凭证/g, "已拒绝下发订阅，需重置凭证").replace(/建议拒绝/g, "已拒绝下发订阅").replace(/建议拦截/g, "已拒绝下发订阅").replace(/建议/g, "")
-            }
-            ruleBadgeText(e) {
-                if (!parseInt(e.enabled))
-                    return "\u672a\u542f\u7528";
-                var t = {
-                    audit: "\u5f85\u5ba1\u6838",
-                    rate_limit: "\u62e6\u622a",
-                    empty_subscription: "\u62e6\u622a",
-                    reset_subscribe: "\u5df2\u91cd\u7f6e\u51ed\u8bc1",
-                    ai_review: "AI\u5ba1\u67e5",
-                    block: "\u62e6\u622a",
-                    no_nodes: "\u62e6\u622a"
-                };
-                return t[e.action] || "\u5df2\u542f\u7528"
-            }
-            ruleBadgeClass(e) {
-                return parseInt(e.enabled) ? ["block", "reset_subscribe", "empty_subscription", "no_nodes", "rate_limit"].indexOf(e.action) > -1 ? "badge badge-danger" : ["audit", "record", "notify_admin", "ai_review"].indexOf(e.action) > -1 ? "badge badge-warning" : "badge badge-info" : "badge badge-secondary"
             }
             renderAiRejections() {
                 var e = this.state.aiRejections || []
@@ -116560,69 +116274,10 @@
                 }, "同步官方")))
             }
             renderNodeExitIpCards() {
-                var e = this.state.aiConfig || {}
-                  , t = e.node_exit_ips || {}
-                  , n = t.records || []
-                  , r = parseInt(t.refresh_seconds || 120, 10)
-                  , a = parseInt(t.ip_count || 0, 10)
-                  , o = parseInt(t.node_count || 0, 10)
-                  , c = t.last_seen_at ? "\u6700\u540e\u4e0a\u62a5 " + this.formatRuleTime(t.last_seen_at) : "\u7b49\u5f85\u8282\u70b9\u4e0a\u62a5"
-                  , u = n.length ? n.slice(0, 3).map(e=>(e.ip || "-") + (e.node_name ? " " + e.node_name : "")).join("\uff1b") : "\u6682\u65e0\u6700\u8fd1\u8282\u70b9\u51fa\u53e3 IP"
-                  , s = a > 0 ? "\u5df2\u8bc6\u522b" : "\u7b49\u5f85\u4e0a\u62a5";
-                return i.a.createElement("tr", {
-                    className: "v2-node-exit-fixed-card",
-                    key: "node-exit-ip-config"
-                }, i.a.createElement("td", {
-                    className: "font-w600"
-                }, "\u8282\u70b9\u51fa\u53e3 IP"), i.a.createElement("td", null, "\u8282\u70b9\u4e0a\u62a5"), i.a.createElement("td", null, Math.round(r / 60) + "\u5206\u949f"), i.a.createElement("td", null, "\u8df3\u8fc7\u540cIP\u591a\u7528\u6237"), i.a.createElement("td", null, "\u6700\u8fd1" + Math.round(r / 60) + "\u5206\u949f\u5185\u8bc6\u522b " + a + " \u4e2a\u51fa\u53e3IP / " + o + " \u4e2a\u8282\u70b9\uff1b" + c + "\uff1b" + u), i.a.createElement("td", null, i.a.createElement("span", {
-                    className: a > 0 ? "badge badge-info" : "badge badge-warning"
-                }, s)), i.a.createElement("td", {
-                    className: "text-right v2-rule-card-actions v2-node-exit-actions"
-                }, i.a.createElement("button", {
-                    type: "button",
-                    className: "btn btn-sm btn-alt-primary v2-rule-card-btn",
-                    onClick: ()=>(this.setState({
-                        nodeExitViewer: !0
-                    }),
-                    this.fetchAiConfig())
-                }, "\u67e5\u770b\u8be6\u60c5")))
+                return n("subscriptionExitView").card(this)
             }
             renderNodeExitIpViewer() {
-                if (!this.state.nodeExitViewer)
-                    return null;
-                var e = (this.state.aiConfig || {}).node_exit_ips || {}
-                  , t = e.records || []
-                  , n = parseInt(e.refresh_seconds || 120, 10)
-                  , r = t.length ? t.map((e,t)=>i.a.createElement("div", {
-                    className: "v2-node-exit-row",
-                    key: (e.node_type || "") + "-" + (e.node_id || "") + "-" + (e.ip || "") + "-" + t
-                }, i.a.createElement("div", null, i.a.createElement("strong", null, e.ip || "-"), i.a.createElement("span", null, e.node_name || e.node_id || "-")), i.a.createElement("div", null, i.a.createElement("label", null, "\u4ee3\u7406IP"), i.a.createElement("span", null, e.proxy_ip || "-")), i.a.createElement("div", null, i.a.createElement("label", null, "\u6700\u540e\u4e0a\u62a5"), i.a.createElement("span", null, this.formatRuleTime(e.last_seen_at))))) : i.a.createElement("div", {
-                    className: "v2-node-exit-empty"
-                }, "\u6682\u65e0\u6700\u8fd1\u8282\u70b9\u51fa\u53e3 IP\uff0c\u7b49\u8282\u70b9\u4e0a\u62a5\u540e\u4f1a\u81ea\u52a8\u663e\u793a\u3002");
-                return i.a.createElement(i.a.Fragment, null, i.a.createElement("div", {
-                    className: "v2-rule-modal-backdrop",
-                    onClick: ()=>this.setState({
-                        nodeExitViewer: !1
-                    })
-                }), i.a.createElement("div", {
-                    className: "v2-node-exit-viewer"
-                }, i.a.createElement("div", {
-                    className: "v2-trusted-proxy-head"
-                }, i.a.createElement("h3", null, "\u8282\u70b9\u51fa\u53e3 IP"), i.a.createElement("p", null, "\u4ec5\u4fdd\u7559\u6700\u8fd1 " + Math.round(n / 60) + " \u5206\u949f\u5185\u7684\u8282\u70b9\u4e0a\u62a5 IP\uff0c\u547d\u4e2d\u540e\u8df3\u8fc7\u540cIP\u591a\u7528\u6237\u89c4\u5219\u3002")), i.a.createElement("div", {
-                    className: "v2-node-exit-body"
-                }, r), i.a.createElement("div", {
-                    className: "v2-trusted-proxy-actions"
-                }, i.a.createElement("button", {
-                    type: "button",
-                    className: "btn btn-alt-primary",
-                    onClick: ()=>this.fetchAiConfig()
-                }, "\u5237\u65b0\u72b6\u6001"), i.a.createElement("button", {
-                    type: "button",
-                    className: "btn btn-alt-secondary",
-                    onClick: ()=>this.setState({
-                        nodeExitViewer: !1
-                    })
-                }, "\u5173\u95ed"))))
+                return n("subscriptionExitView").viewer(this)
             }
             renderTrustedProxyEditor() {
                 var e = this.state.trustedProxyEditor;
@@ -116665,19 +116320,6 @@
                     className: "btn btn-primary",
                     disabled: this.state.aiSaving
                 }, this.state.aiSaving ? "保存中..." : "保存设置"))))
-            }
-            renderStat(e, t) {
-                return i.a.createElement("div", {
-                    className: "col-md-4"
-                }, i.a.createElement("div", {
-                    className: "block block-bordered"
-                }, i.a.createElement("div", {
-                    className: "block-content text-center"
-                }, i.a.createElement("div", {
-                    className: "font-size-h3 font-w700"
-                }, e), i.a.createElement("div", {
-                    className: "text-muted"
-                }, t))))
             }
             renderAiRiskCard() {
                 var e = this.state.aiConfig
@@ -116811,139 +116453,13 @@
                 }, t.summary || "暂无分析结果"))) : null)
             }
             render() {
-                var e = this.state.form
-                  , t = this.state.rules
-                  , n = t.filter(e=>e.enabled).length
-                  , r = t.length ? t.map(e=>i.a.createElement("tr", {
-                    key: e.id
-                }, i.a.createElement("td", {
-                    className: "font-w600"
-                }, e.name), i.a.createElement("td", null, s[e.type] || e.type), i.a.createElement("td", null, this.ruleThresholdText(e)), i.a.createElement("td", null, this.ruleActionText(e)), i.a.createElement("td", null, e.remark || "-"), i.a.createElement("td", null, i.a.createElement("span", {
-                    className: this.ruleBadgeClass(e)
-                }, this.ruleBadgeText(e))), i.a.createElement("td", {
-                    className: "text-right v2-rule-card-actions"
-                }, i.a.createElement("button", {
-                    type: "button",
-                    className: "btn btn-sm btn-alt-primary mr-1 v2-rule-card-btn",
-                    onClick: ()=>this.editRule(e)
-                }, "\u7f16\u8f91\u8bbe\u7f6e"), i.a.createElement("button", {
-                    type: "button",
-                    className: "btn btn-sm btn-alt-secondary mr-1 v2-rule-card-btn",
-                    onClick: ()=>this.toggleRule(e)
-                }, e.enabled ? "\u505c\u7528\u89c4\u5219" : "\u542f\u7528\u89c4\u5219"), i.a.createElement("button", {
-                    type: "button",
-                    className: "btn btn-sm btn-alt-danger",
-                    onClick: ()=>this.dropRule(e)
-                }, "\u5220\u9664")))) : i.a.createElement("tr", null, i.a.createElement("td", {
-                    colSpan: 7,
-                    className: "text-center text-muted"
-                }, this.state.loading ? "\u52a0\u8f7d\u4e2d..." : "\u6682\u65e0\u89c4\u5219"))
-                  , c = i.a.createElement("table", {
-                    className: "table table-vcenter mb-0"
-                }, i.a.createElement("thead", null, i.a.createElement("tr", null, i.a.createElement("th", null, "\u89c4\u5219"), i.a.createElement("th", null, "\u7c7b\u578b"), i.a.createElement("th", null, "\u9608\u503c"), i.a.createElement("th", null, "\u5904\u7406\u52a8\u4f5c"), i.a.createElement("th", null, "\u5907\u6ce8"), i.a.createElement("th", null, "\u72b6\u6001"), i.a.createElement("th", {
-                    className: "text-right"
-                }, "\u64cd\u4f5c"))), i.a.createElement("tbody", null, this.renderTrustedProxyCards(), this.renderNodeExitIpCards(), r));
                 return i.a.createElement(o["a"], Object.assign({}, this.props, {
                     title: "\u89c4\u5219"
-                }), i.a.createElement("style", null, ".v2-rule-modal-backdrop{position:fixed!important;inset:0!important;background:rgba(15,23,42,.42);z-index:1050!important}.v2-rule-form-block{position:fixed!important;left:50%!important;top:50%!important;right:auto!important;bottom:auto!important;transform:translate(-50%,-50%)!important;width:min(760px,calc(100vw - 32px))!important;max-height:calc(100vh - 48px)!important;overflow:auto!important;border:1px solid #dbeafe!important;border-radius:18px!important;background:#fff;box-shadow:0 28px 90px rgba(15,23,42,.28);z-index:1060!important;margin:0!important}.v2-rule-form-block.d-none{display:none!important}.v2-rule-card-list{padding-top:0!important}.v2-rule-card-list table,.v2-rule-card-list tbody{display:block}.v2-rule-card-list thead{display:none}.v2-rule-card-list tbody{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}.v2-rule-card-list tr{position:relative;display:block;min-height:166px;background:#fff;border:1px solid #e5e7eb;border-radius:16px;padding:16px;box-shadow:0 6px 18px rgba(15,23,42,.035)}.v2-rule-card-list td{border:0!important;padding:0!important}.v2-rule-card-list td:before{font-size:12px;color:#8a94a6;white-space:nowrap}.v2-rule-card-list td:first-child{display:block;font-size:15px;font-weight:700;color:#111827;padding-right:104px!important;margin-bottom:8px}.v2-rule-card-list td:first-child:before,.v2-rule-card-list td:nth-child(5):before,.v2-rule-card-list td:nth-child(6):before,.v2-rule-card-list td:last-child:before{content:\"\"}.v2-rule-card-list td:nth-child(5){display:block;color:#64748b;font-size:13px;line-height:1.65;min-height:46px;margin-bottom:12px;padding-right:12px!important}.v2-rule-card-list td:nth-child(2),.v2-rule-card-list td:nth-child(3),.v2-rule-card-list td:nth-child(4){display:flex;gap:8px;align-items:center;background:#f8fafc;border-radius:10px;padding:7px 10px!important;font-size:12px;color:#475569}.v2-rule-card-list td:nth-child(2){border-radius:10px 10px 0 0}.v2-rule-card-list td:nth-child(3){border-radius:0}.v2-rule-card-list td:nth-child(4){border-radius:0 0 10px 10px;margin-bottom:10px}.v2-rule-card-list td:nth-child(2):before{content:\"\\573a\\666f\"}.v2-rule-card-list td:nth-child(3):before{content:\"\\9608\\503c\"}.v2-rule-card-list td:nth-child(4):before{content:\"\\5904\\7f6e\"}.v2-rule-card-list td:nth-child(6){position:absolute;right:14px;top:14px}.v2-rule-card-list td:nth-child(6) .badge{border-radius:10px;padding:7px 9px;border:1px solid #e5e7eb;background:#f8fafc;color:#64748b;white-space:normal;max-width:96px;line-height:1.25}.v2-rule-card-list td:nth-child(6) .badge-danger{background:#fee2e2;color:#dc2626;border-color:#fecaca}.v2-rule-card-list td:nth-child(6) .badge-warning{background:#fffbeb;color:#b45309;border-color:#fde68a}.v2-rule-card-list td:nth-child(6) .badge-info{background:#e0f2fe;color:#0369a1;border-color:#bae6fd}.v2-rule-card-list td:last-child{display:flex;justify-content:space-between;align-items:center;border-top:1px solid #eef2f7!important;margin-top:10px;padding-top:10px!important}.v2-rule-card-list .btn{margin-bottom:0}.v2-rule-card-list .btn-alt-danger{display:none}.v2-rule-card-list .btn-alt-primary,.v2-rule-card-list .btn-alt-secondary{padding:0;border:0;background:transparent;font-weight:600;box-shadow:none}.v2-rule-card-list .btn-alt-primary{color:#2563eb}.v2-rule-card-list .btn-alt-secondary{color:#0891b2}.v2-rule-card-list tbody{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(330px,1fr))!important;gap:14px!important;align-items:stretch}.v2-rule-card-list tr{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr)) auto!important;grid-auto-rows:auto!important;gap:10px!important;min-height:0!important;padding:16px!important;border-radius:14px!important;background:#fff!important;border:1px solid #e5e7eb!important;box-shadow:0 8px 18px rgba(15,23,42,.04)!important}.v2-rule-card-list td{display:block!important;min-width:0!important;margin:0!important;border:0!important;padding:0!important}.v2-rule-card-list td:first-child{grid-column:1/4;grid-row:1;font-size:15px!important;font-weight:700!important;line-height:1.4!important;color:#111827!important;padding-right:0!important;margin:0!important;word-break:break-word}.v2-rule-card-list td:nth-child(6){grid-column:4;grid-row:1;position:static!important;justify-self:end;align-self:start;right:auto!important;top:auto!important}.v2-rule-card-list td:nth-child(2){grid-column:1;grid-row:2}.v2-rule-card-list td:nth-child(3){grid-column:2;grid-row:2}.v2-rule-card-list td:nth-child(4){grid-column:3/5;grid-row:2}.v2-rule-card-list td:nth-child(2),.v2-rule-card-list td:nth-child(3),.v2-rule-card-list td:nth-child(4){display:flex!important;align-items:center;gap:6px;min-height:34px;background:#f8fafc!important;border:1px solid #eef2f7!important;border-radius:9px!important;padding:7px 9px!important;font-size:12px!important;color:#475569!important;line-height:1.2!important;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.v2-rule-card-list td:nth-child(2):before,.v2-rule-card-list td:nth-child(3):before,.v2-rule-card-list td:nth-child(4):before{flex:0 0 auto;color:#94a3b8;font-size:12px;font-weight:700}.v2-rule-card-list td:nth-child(5){grid-column:1/5;grid-row:3;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;min-height:58px!important;margin:0!important;padding:10px 12px!important;background:#fbfdff!important;border:1px solid #eef2f7!important;border-radius:10px!important;color:#64748b!important;font-size:13px!important;line-height:1.55!important}.v2-rule-card-list td:nth-child(6) .badge{display:inline-flex;align-items:center;justify-content:center;min-height:30px;max-width:none!important;white-space:nowrap!important;border-radius:9px!important;padding:6px 9px!important;font-weight:700}.v2-rule-card-list td:last-child{grid-column:1/5;grid-row:4;display:flex!important;justify-content:flex-end!important;align-items:center!important;gap:10px!important;border-top:1px solid #eef2f7!important;margin:0!important;padding-top:10px!important}.v2-rule-card-list .btn-alt-primary,.v2-rule-card-list .btn-alt-secondary{height:32px!important;padding:0 10px!important;border-radius:8px!important;background:#f8fafc!important;border:1px solid #e5e7eb!important;box-shadow:none!important}.v2-rule-card-list .btn-alt-primary{color:#2563eb!important}.v2-rule-card-list .btn-alt-secondary{color:#0891b2!important}@media(max-width:768px){.v2-rule-card-list tbody{grid-template-columns:1fr!important}.v2-rule-card-list tr{grid-template-columns:minmax(0,1fr) auto!important}.v2-rule-card-list td:first-child{grid-column:1;grid-row:1}.v2-rule-card-list td:nth-child(6){grid-column:2;grid-row:1}.v2-rule-card-list td:nth-child(2){grid-column:1/3;grid-row:2}.v2-rule-card-list td:nth-child(3){grid-column:1/3;grid-row:3}.v2-rule-card-list td:nth-child(4){grid-column:1/3;grid-row:4}.v2-rule-card-list td:nth-child(5){grid-column:1/3;grid-row:5}.v2-rule-card-list td:last-child{grid-column:1/3;grid-row:6;justify-content:space-between!important}}@media(max-width:768px){.v2-rule-form-block{width:calc(100vw - 20px)!important;max-height:calc(100vh - 24px)!important}}"), i.a.createElement("style", null, ".v2-rule-form-block{width:min(620px,calc(100vw - 28px))!important;padding:0!important;border:0!important;border-radius:18px!important;background:#f8fafc!important;overflow:auto!important}.v2-rule-form-block .block-header{display:block!important;width:100%!important;max-width:none!important;min-height:auto!important;align-items:initial!important;justify-content:initial!important;position:sticky;top:0;z-index:3;padding:16px 18px!important;background:linear-gradient(135deg,#eff6ff,#fff)!important;border-bottom:1px solid #dbeafe!important;border-radius:18px 18px 0 0!important}.v2-rule-form-block .block-title{display:block!important;width:100%!important;max-width:none!important;font-size:17px!important;font-weight:800!important;line-height:1.35!important;color:#0f172a!important;white-space:normal!important;writing-mode:horizontal-tb!important}.v2-rule-form-block .block-header>*{display:block!important;width:100%!important;max-width:none!important;white-space:normal!important;writing-mode:horizontal-tb!important}.v2-rule-form-block .block-content{display:block!important;width:100%!important;max-width:none!important;padding:14px!important;background:#f8fafc!important}.v2-rule-form-block .row{width:100%!important;max-width:none!important;box-sizing:border-box!important;margin:0!important;display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:12px}.v2-rule-form-block .row>[class*='col-md-']{display:block!important;grid-column:auto!important;max-width:none!important;flex:0 0 auto!important;width:auto!important;padding:0!important;margin:0!important}.v2-rule-form-block .row>.col-md-3{grid-column:auto!important}.v2-rule-form-block .row>.col-md-12{grid-column:1/-1}.v2-rule-form-block .form-group{height:100%;margin-bottom:0!important;padding:11px!important;border:1px solid #e5e7eb;border-radius:12px;background:#fff;box-shadow:0 8px 18px rgba(15,23,42,.035)}.v2-rule-form-block label{display:block;margin-bottom:7px!important;font-size:12px;font-weight:800;color:#475569}.v2-rule-form-block .form-control{min-height:40px;border-radius:10px;border-color:#dbe3ef;background:#fff;color:#111827}.v2-rule-form-block textarea.form-control{min-height:78px;line-height:1.55}.v2-rule-form-block .block-content>.form-group:last-child{position:sticky;bottom:-14px;z-index:2;display:flex!important;justify-content:flex-end;gap:10px;margin:14px -14px -14px!important;padding:12px 14px!important;border:0;border-top:1px solid #e5e7eb;border-radius:0 0 16px 16px;background:#fff!important;box-shadow:0 -10px 24px rgba(15,23,42,.08)}.v2-rule-form-block .btn{border-radius:10px;padding:8px 14px;font-weight:700}.v2-rule-form-block .btn-primary{box-shadow:0 8px 18px rgba(37,99,235,.22)}@media(max-width:768px){.v2-rule-form-block{width:calc(100vw - 20px)!important;max-height:calc(100vh - 24px)!important}.v2-rule-form-block .block-content{padding:12px!important}.v2-rule-form-block .row{grid-template-columns:1fr}.v2-rule-form-block .row>[class*='col-md-']{grid-column:1/-1!important}.v2-rule-form-block .block-content>.form-group:last-child{margin:12px -12px -12px!important;padding:12px!important}}"), i.a.createElement("div", {
-                    className: "v2-rule-page-stats"
-                }, this.renderStat(t.length, "\u89c4\u5219\u603b\u6570"), this.renderStat(n, "\u5df2\u542f\u7528"), this.renderStat(t.length - n, "\u5df2\u505c\u7528")), this.state.editorOpen ? i.a.createElement("div", {
-                    className: "v2-rule-modal-backdrop",
-                    onClick: ()=>this.setState({
-                        form: this.defaultForm(),
-                        editorOpen: !1
-                    })
-                }) : null, i.a.createElement("div", {
-                    className: this.state.editorOpen ? "block block-rounded v2-rule-form-block" : "block block-rounded v2-rule-form-block d-none"
-                }, i.a.createElement("div", {
-                    className: "block-header block-header-default"
-                }, i.a.createElement("h3", {
-                    className: "block-title"
-                }, "\u7f16\u8f91\u89c4\u5219")), i.a.createElement("form", {
-                    onSubmit: e=>this.saveRule(e)
-                }, i.a.createElement("div", {
-                    className: "block-content"
-                }, i.a.createElement("div", {
-                    className: "row"
-                }, i.a.createElement("div", {
-                    className: "col-md-4"
-                }, i.a.createElement("div", {
-                    className: "form-group"
-                }, i.a.createElement("label", null, "\u89c4\u5219\u540d\u79f0"), i.a.createElement("input", {
-                    className: "form-control",
-                    value: e.name,
-                    onChange: e=>this.updateForm("name", e.target.value),
-                    placeholder: "\u4f8b\uff1a\u9ad8\u9891\u62c9\u53d6"
-                }))), i.a.createElement("div", {
-                    className: "col-md-4"
-                }, i.a.createElement("div", {
-                    className: "form-group"
-                }, i.a.createElement("label", null, "\u89c4\u5219\u7c7b\u578b"), this.renderRuleTypeField("type", s))), i.a.createElement("div", {
-                    className: "col-md-4"
-                }, i.a.createElement("div", {
-                    className: "form-group"
-                }, i.a.createElement("label", null, "\u5904\u7406\u52a8\u4f5c"), this.renderSelect("action", l))), i.a.createElement("div", {
-                    className: "col-md-3"
-                }, i.a.createElement("div", {
-                    className: "form-group"
-                }, i.a.createElement("label", null, "\u9608\u503c"), i.a.createElement("input", {
-                    type: "number",
-                    min: "0",
-                    className: "form-control",
-                    disabled: "node_alive_ip_over_limit" === e.type,
-                    value: e.condition_value,
-                    onChange: e=>this.updateForm("condition_value", e.target.value)
-                }))), i.a.createElement("div", {
-                    className: "col-md-3"
-                }, i.a.createElement("div", {
-                    className: "form-group"
-                }, i.a.createElement("label", null, "\u6392\u5e8f"), i.a.createElement("input", {
-                    type: "number",
-                    min: "0",
-                    className: "form-control",
-                    value: e.sort,
-                    onChange: e=>this.updateForm("sort", e.target.value)
-                }))), i.a.createElement("div", {
-                    className: "col-md-3"
-                }, i.a.createElement("div", {
-                    className: "form-group"
-                }, i.a.createElement("label", null, "\u72b6\u6001"), i.a.createElement("input", {
-                    className: "form-control v2-rule-status-readonly",
-                    value: parseInt(e.enabled, 10) ? "\u542f\u7528" : "\u505c\u7528",
-                    readOnly: !0,
-                    disabled: !0
-                }))), i.a.createElement("div", {
-                    className: "col-md-12"
-                }, i.a.createElement("div", {
-                    className: "form-group"
-                }, i.a.createElement("label", null, "\u5907\u6ce8"), i.a.createElement("textarea", {
-                    className: "form-control",
-                    rows: "2",
-                    value: e.remark,
-                    onChange: e=>this.updateForm("remark", e.target.value),
-                    placeholder: "\u8bf4\u660e\u8fd9\u6761\u89c4\u5219\u7684\u7528\u9014"
-                })))), i.a.createElement("div", {
-                    className: "form-group"
-                }, i.a.createElement("button", {
-                    type: "submit",
-                    className: "btn btn-primary",
-                    disabled: this.state.saving
-                }, this.state.saving ? "\u4fdd\u5b58\u4e2d..." : "\u4fdd\u5b58\u89c4\u5219"), i.a.createElement("button", {
-                    type: "button",
-                    className: "btn btn-alt-secondary ml-2",
-                    onClick: ()=>this.setState({
-                        form: this.defaultForm(),
-                        editorOpen: !1
-                    })
-                }, "\u53d6\u6d88"))))), this.renderTrustedProxyEditor(), this.renderNodeExitIpViewer(), this.renderAiRiskCard(), i.a.createElement("div", {
-                    className: "block block-rounded v2-rule-page-list"
-                }, i.a.createElement("div", {
-                    className: "block-header block-header-default"
-                }, i.a.createElement("h3", {
-                    className: "block-title"
-                }, "\u89c4\u5219\u5217\u8868")), i.a.createElement("div", {
-                    className: "block-content v2-rule-card-list p-3"
-                }, c)))
+                }), i.a.createElement("style", null, ".v2-rule-modal-backdrop{position:fixed!important;inset:0!important;background:rgba(15,23,42,.42);z-index:1050!important}.v2-rule-form-block{position:fixed!important;left:50%!important;top:50%!important;right:auto!important;bottom:auto!important;transform:translate(-50%,-50%)!important;width:min(760px,calc(100vw - 32px))!important;max-height:calc(100vh - 48px)!important;overflow:auto!important;border:1px solid #dbeafe!important;border-radius:18px!important;background:#fff;box-shadow:0 28px 90px rgba(15,23,42,.28);z-index:1060!important;margin:0!important}.v2-rule-form-block.d-none{display:none!important}.v2-rule-card-list{padding-top:0!important}.v2-rule-card-list table,.v2-rule-card-list tbody{display:block}.v2-rule-card-list thead{display:none}.v2-rule-card-list tbody{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px}.v2-rule-card-list tr{position:relative;display:block;min-height:166px;background:#fff;border:1px solid #e5e7eb;border-radius:16px;padding:16px;box-shadow:0 6px 18px rgba(15,23,42,.035)}.v2-rule-card-list td{border:0!important;padding:0!important}.v2-rule-card-list td:before{font-size:12px;color:#8a94a6;white-space:nowrap}.v2-rule-card-list td:first-child{display:block;font-size:15px;font-weight:700;color:#111827;padding-right:104px!important;margin-bottom:8px}.v2-rule-card-list td:first-child:before,.v2-rule-card-list td:nth-child(5):before,.v2-rule-card-list td:nth-child(6):before,.v2-rule-card-list td:last-child:before{content:\"\"}.v2-rule-card-list td:nth-child(5){display:block;color:#64748b;font-size:13px;line-height:1.65;min-height:46px;margin-bottom:12px;padding-right:12px!important}.v2-rule-card-list td:nth-child(2),.v2-rule-card-list td:nth-child(3),.v2-rule-card-list td:nth-child(4){display:flex;gap:8px;align-items:center;background:#f8fafc;border-radius:10px;padding:7px 10px!important;font-size:12px;color:#475569}.v2-rule-card-list td:nth-child(2){border-radius:10px 10px 0 0}.v2-rule-card-list td:nth-child(3){border-radius:0}.v2-rule-card-list td:nth-child(4){border-radius:0 0 10px 10px;margin-bottom:10px}.v2-rule-card-list td:nth-child(2):before{content:\"\\573a\\666f\"}.v2-rule-card-list td:nth-child(3):before{content:\"\\9608\\503c\"}.v2-rule-card-list td:nth-child(4):before{content:\"\\5904\\7f6e\"}.v2-rule-card-list td:nth-child(6){position:absolute;right:14px;top:14px}.v2-rule-card-list td:nth-child(6) .badge{border-radius:10px;padding:7px 9px;border:1px solid #e5e7eb;background:#f8fafc;color:#64748b;white-space:normal;max-width:96px;line-height:1.25}.v2-rule-card-list td:nth-child(6) .badge-danger{background:#fee2e2;color:#dc2626;border-color:#fecaca}.v2-rule-card-list td:nth-child(6) .badge-warning{background:#fffbeb;color:#b45309;border-color:#fde68a}.v2-rule-card-list td:nth-child(6) .badge-info{background:#e0f2fe;color:#0369a1;border-color:#bae6fd}.v2-rule-card-list td:last-child{display:flex;justify-content:space-between;align-items:center;border-top:1px solid #eef2f7!important;margin-top:10px;padding-top:10px!important}.v2-rule-card-list .btn{margin-bottom:0}.v2-rule-card-list .btn-alt-danger{display:none}.v2-rule-card-list .btn-alt-primary,.v2-rule-card-list .btn-alt-secondary{padding:0;border:0;background:transparent;font-weight:600;box-shadow:none}.v2-rule-card-list .btn-alt-primary{color:#2563eb}.v2-rule-card-list .btn-alt-secondary{color:#0891b2}.v2-rule-card-list tbody{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(330px,1fr))!important;gap:14px!important;align-items:stretch}.v2-rule-card-list tr{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr)) auto!important;grid-auto-rows:auto!important;gap:10px!important;min-height:0!important;padding:16px!important;border-radius:14px!important;background:#fff!important;border:1px solid #e5e7eb!important;box-shadow:0 8px 18px rgba(15,23,42,.04)!important}.v2-rule-card-list td{display:block!important;min-width:0!important;margin:0!important;border:0!important;padding:0!important}.v2-rule-card-list td:first-child{grid-column:1/4;grid-row:1;font-size:15px!important;font-weight:700!important;line-height:1.4!important;color:#111827!important;padding-right:0!important;margin:0!important;word-break:break-word}.v2-rule-card-list td:nth-child(6){grid-column:4;grid-row:1;position:static!important;justify-self:end;align-self:start;right:auto!important;top:auto!important}.v2-rule-card-list td:nth-child(2){grid-column:1;grid-row:2}.v2-rule-card-list td:nth-child(3){grid-column:2;grid-row:2}.v2-rule-card-list td:nth-child(4){grid-column:3/5;grid-row:2}.v2-rule-card-list td:nth-child(2),.v2-rule-card-list td:nth-child(3),.v2-rule-card-list td:nth-child(4){display:flex!important;align-items:center;gap:6px;min-height:34px;background:#f8fafc!important;border:1px solid #eef2f7!important;border-radius:9px!important;padding:7px 9px!important;font-size:12px!important;color:#475569!important;line-height:1.2!important;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.v2-rule-card-list td:nth-child(2):before,.v2-rule-card-list td:nth-child(3):before,.v2-rule-card-list td:nth-child(4):before{flex:0 0 auto;color:#94a3b8;font-size:12px;font-weight:700}.v2-rule-card-list td:nth-child(5){grid-column:1/5;grid-row:3;display:-webkit-box!important;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;min-height:58px!important;margin:0!important;padding:10px 12px!important;background:#fbfdff!important;border:1px solid #eef2f7!important;border-radius:10px!important;color:#64748b!important;font-size:13px!important;line-height:1.55!important}.v2-rule-card-list td:nth-child(6) .badge{display:inline-flex;align-items:center;justify-content:center;min-height:30px;max-width:none!important;white-space:nowrap!important;border-radius:9px!important;padding:6px 9px!important;font-weight:700}.v2-rule-card-list td:last-child{grid-column:1/5;grid-row:4;display:flex!important;justify-content:flex-end!important;align-items:center!important;gap:10px!important;border-top:1px solid #eef2f7!important;margin:0!important;padding-top:10px!important}.v2-rule-card-list .btn-alt-primary,.v2-rule-card-list .btn-alt-secondary{height:32px!important;padding:0 10px!important;border-radius:8px!important;background:#f8fafc!important;border:1px solid #e5e7eb!important;box-shadow:none!important}.v2-rule-card-list .btn-alt-primary{color:#2563eb!important}.v2-rule-card-list .btn-alt-secondary{color:#0891b2!important}@media(max-width:768px){.v2-rule-card-list tbody{grid-template-columns:1fr!important}.v2-rule-card-list tr{grid-template-columns:minmax(0,1fr) auto!important}.v2-rule-card-list td:first-child{grid-column:1;grid-row:1}.v2-rule-card-list td:nth-child(6){grid-column:2;grid-row:1}.v2-rule-card-list td:nth-child(2){grid-column:1/3;grid-row:2}.v2-rule-card-list td:nth-child(3){grid-column:1/3;grid-row:3}.v2-rule-card-list td:nth-child(4){grid-column:1/3;grid-row:4}.v2-rule-card-list td:nth-child(5){grid-column:1/3;grid-row:5}.v2-rule-card-list td:last-child{grid-column:1/3;grid-row:6;justify-content:space-between!important}}@media(max-width:768px){.v2-rule-form-block{width:calc(100vw - 20px)!important;max-height:calc(100vh - 24px)!important}}"), i.a.createElement("style", null, ".v2-rule-form-block{width:min(620px,calc(100vw - 28px))!important;padding:0!important;border:0!important;border-radius:18px!important;background:#f8fafc!important;overflow:auto!important}.v2-rule-form-block .block-header{display:block!important;width:100%!important;max-width:none!important;min-height:auto!important;align-items:initial!important;justify-content:initial!important;position:sticky;top:0;z-index:3;padding:16px 18px!important;background:linear-gradient(135deg,#eff6ff,#fff)!important;border-bottom:1px solid #dbeafe!important;border-radius:18px 18px 0 0!important}.v2-rule-form-block .block-title{display:block!important;width:100%!important;max-width:none!important;font-size:17px!important;font-weight:800!important;line-height:1.35!important;color:#0f172a!important;white-space:normal!important;writing-mode:horizontal-tb!important}.v2-rule-form-block .block-header>*{display:block!important;width:100%!important;max-width:none!important;white-space:normal!important;writing-mode:horizontal-tb!important}.v2-rule-form-block .block-content{display:block!important;width:100%!important;max-width:none!important;padding:14px!important;background:#f8fafc!important}.v2-rule-form-block .row{width:100%!important;max-width:none!important;box-sizing:border-box!important;margin:0!important;display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:12px}.v2-rule-form-block .row>[class*='col-md-']{display:block!important;grid-column:auto!important;max-width:none!important;flex:0 0 auto!important;width:auto!important;padding:0!important;margin:0!important}.v2-rule-form-block .row>.col-md-3{grid-column:auto!important}.v2-rule-form-block .row>.col-md-12{grid-column:1/-1}.v2-rule-form-block .form-group{height:100%;margin-bottom:0!important;padding:11px!important;border:1px solid #e5e7eb;border-radius:12px;background:#fff;box-shadow:0 8px 18px rgba(15,23,42,.035)}.v2-rule-form-block label{display:block;margin-bottom:7px!important;font-size:12px;font-weight:800;color:#475569}.v2-rule-form-block .form-control{min-height:40px;border-radius:10px;border-color:#dbe3ef;background:#fff;color:#111827}.v2-rule-form-block textarea.form-control{min-height:78px;line-height:1.55}.v2-rule-form-block .block-content>.form-group:last-child{position:sticky;bottom:-14px;z-index:2;display:flex!important;justify-content:flex-end;gap:10px;margin:14px -14px -14px!important;padding:12px 14px!important;border:0;border-top:1px solid #e5e7eb;border-radius:0 0 16px 16px;background:#fff!important;box-shadow:0 -10px 24px rgba(15,23,42,.08)}.v2-rule-form-block .btn{border-radius:10px;padding:8px 14px;font-weight:700}.v2-rule-form-block .btn-primary{box-shadow:0 8px 18px rgba(37,99,235,.22)}@media(max-width:768px){.v2-rule-form-block{width:calc(100vw - 20px)!important;max-height:calc(100vh - 24px)!important}.v2-rule-form-block .block-content{padding:12px!important}.v2-rule-form-block .row{grid-template-columns:1fr}.v2-rule-form-block .row>[class*='col-md-']{grid-column:1/-1!important}.v2-rule-form-block .block-content>.form-group:last-child{margin:12px -12px -12px!important;padding:12px!important}}"),
+                    this.renderTrustedProxyEditor(), this.renderNodeExitIpViewer(), this.renderAiRiskCard(),
+                    i.a.createElement("div", {className:"v2-rule-page-list"},
+                        i.a.createElement(SubscriptionBoard, {key:this.state.ruleEpoch, types:s, score:this.state.activeScore},
+                            this.renderTrustedProxyCards(), this.renderNodeExitIpCards())))
             }
         }
         t["default"] = c

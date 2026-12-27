@@ -77,7 +77,7 @@
     <script src="/theme/{{$theme}}/assets/vendor/purify.min.js?v=3.2.6"></script>
     <script src="/theme/{{$theme}}/assets/vendor/marked.umd.js?v=15.0.12"></script>
     <script src="/theme/{{$theme}}/assets/vendor/qrcode.min.js?v=1.0.0"></script>
-    <script src="/theme/{{$theme}}/assets/v1/core.js?v={{$version}}-nini-1.2.0-client-import-20261217"></script>
+    <script src="/theme/{{$theme}}/assets/v1/core.js?v={{$version}}-nini-1.2.0-copy-cn-20261219"></script>
     <script src="/theme/{{$theme}}/assets/v1/commerce.js?v={{$version}}-nini-1.2.0-66fadec86464"></script>
     <script src="/theme/{{$theme}}/assets/v1/support.js?v={{$version}}-nini-1.2.0-{{filemtime(public_path('theme/'.$theme.'/assets/v1/support.js'))}}"></script>
     <script src="/theme/{{$theme}}/assets/v1/reference-lettering.js?v={{$version}}-nini-1.2.0-c7923f48a634"></script>

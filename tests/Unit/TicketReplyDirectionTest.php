@@ -3,7 +3,10 @@
 namespace Tests\Unit;
 
 use App\Modules\Support\TicketAiActions;
+use App\Modules\Support\TicketService;
 use App\Modules\System\AiModelSupport;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Psr7\Request;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
 use RuntimeException;
@@ -14,13 +17,15 @@ class TicketDirectionCapture
     use AiModelSupport;
 
     public array $requests = [];
+    public array $failures = [];
     public ?array $review = null;
     public bool $completed = false;
 
     private function callTicketModel(array $config, array $messages)
     {
         $this->requests[] = $messages;
-        if (count($this->requests) % 2 === 1) return '亲亲，我是 AI 小助手。请使用当前订阅，或者从群聊页下载专属客户端。';
+        if (isset($this->failures[count($this->requests)])) throw $this->failures[count($this->requests)];
+        if (!isset(json_decode($messages[1]['content'], true)['evidence'])) return '亲亲，我是 AI 小助手。请使用当前订阅，或者从群聊页下载专属客户端。';
         return json_encode($this->review ?? [
             'safe_to_send' => true, 'skip_reason' => '',
             'reply' => '亲亲，我是 AI 小助手。请从群聊页下载专属客户端。',
@@ -73,6 +78,7 @@ class TicketReplyDirectionTest extends TestCase
         $this->assertSame('administrator_settings', $generation['reply_direction']['source']);
         $this->assertSame($generation, $review['evidence']);
         $this->assertSame($direction, $generation['ticket_context']['recent_changes']);
+        $this->assertStringNotContainsString('近期后台说明', $generation['ticket_context']['read_only_summary']);
         foreach ($service->requests as $request) {
             $this->assertStringContainsString('适用内容必须自然体现在回复中', $request[0]['content']);
             $this->assertStringContainsString('不索取敏感信息', $request[0]['content']);
@@ -150,6 +156,66 @@ class TicketReplyDirectionTest extends TestCase
         $service = new TicketDirectionCapture();
         $service->review = $base;
         $this->assertSame($base['reply'], $service->generateTicketReplyDraft($this->context(), $this->config('', 0)));
+    }
+
+    public function testOneRetryRepeatsOnlyTheFailedModelStage(): void
+    {
+        foreach ([1 => new ConnectException('offline', new Request('POST', 'https://example.invalid')),
+            2 => new RuntimeException('unavailable', 503)] as $stage => $failure) {
+            $service = new TicketDirectionCapture();
+            $service->failures = [$stage => $failure];
+            $service->generateTicketReplyDraft($this->context(), $this->config('使用当前订阅'));
+            $this->assertTrue($service->completed);
+            $this->assertCount(3, $service->requests);
+            $this->assertSame($service->requests[$stage - 1], $service->requests[$stage]);
+        }
+    }
+
+    public function testSharedRetryBudgetAndPermanentErrorsFailClosed(): void
+    {
+        foreach ([[1 => 502, 3 => 503], [1 => 504, 2 => 504], [1 => 401], [2 => 429], [1 => 400]] as $codes) {
+            $service = new TicketDirectionCapture();
+            foreach ($codes as $index => $code) $service->failures[$index] = new RuntimeException('private text', $code);
+            try {
+                $service->generateTicketReplyDraft($this->context(), $this->config('推荐客户端'));
+                $this->fail('Should not publish after a permanent error or an exhausted retry budget');
+            } catch (RuntimeException $error) {
+                $this->assertSame(end($codes), $error->getCode());
+                $this->assertCount(array_key_last($codes), $service->requests);
+                $this->assertFalse($service->completed);
+            }
+        }
+    }
+
+    public function testReviewFailureDoesNotRetryOrRecordPrivateText(): void
+    {
+        $service = new TicketService();
+        $category = new ReflectionMethod($service, 'failureCategory');
+        foreach (['review_format' => [], 'review_rejected' => ['safe_to_send' => false]] as $label => $review) {
+            $mock = new TicketDirectionCapture();
+            $mock->review = $review;
+            try {
+                $mock->generateTicketReplyDraft($this->context(), $this->config('推荐客户端'));
+                $this->fail('Rejected reply was accepted');
+            } catch (RuntimeException $error) {
+                $this->assertSame($label, $category->invoke($service, $error));
+                $this->assertCount(2, $mock->requests);
+                $this->assertFalse($mock->completed);
+            }
+        }
+        $this->assertSame('other', $category->invoke($service, new RuntimeException('private text')));
+        $this->assertSame('http_503', $category->invoke($service, new RuntimeException('private text', 503)));
+    }
+
+    public function testUnfinishedSubscriptionReviewIsNotReportedAsApproved(): void
+    {
+        $service = new TicketDirectionCapture();
+        $describe = new ReflectionMethod($service, 'subscriptionActionText');
+        foreach (['pending', '', null, 'unknown'] as $state) {
+            $this->assertStringNotContainsString('放行', $describe->invoke($service, 'ai_review', $state));
+        }
+        $this->assertStringContainsString('放行', $describe->invoke($service, 'ai_review', 'allow'));
+        $this->assertStringContainsString('拒绝', $describe->invoke($service, 'ai_review', 'block'));
     }
 
     public function testDirectionDoesNotBypassHumanOrPaymentHandling(): void

@@ -394,9 +394,7 @@ class UserController extends Controller
         if (!$user) {
             abort(500, __('The user does not exist'));
         }
-        $user->uuid = Helper::guid(true);
-        $user->token = Helper::guid();
-        if (!$user->save()) {
+        if (!\App\Modules\Core\Hy2Online::resetCredentials($user)) {
             abort(500, __('Reset failed'));
         }
         return response([

@@ -43,7 +43,11 @@ class Hy2Controller extends Controller
         Cache::put(CacheKey::get('SERVER_V2NODE_' . $kind, $node->id), time(), 3600);
         $host = trim((string) $node->host);
         if (in_array($host, ['', '1.1.1.1', '0.0.0.0', '::'], true)) {
-            $host = (string) ServerV2node::where('parent_id', $node->id)->where('show', 1)->value('host');
+            $line = ServerV2node::where('parent_id', $node->id)->where('show', 1)
+                ->orderBy('id')->get(['host', 'name'])->first(static fn ($row) =>
+                    !NodeExitIpService::isWebsiteNode($row->name)
+                    && !in_array(trim((string)$row->host), ['', '1.1.1.1', '0.0.0.0', '::'], true));
+            $host = (string) ($line->host ?? '');
         }
         (new NodeExitIpService())->observe($request, 'v2node', $node->id, $node->name, $host);
     }
@@ -99,14 +103,17 @@ class Hy2Controller extends Controller
 
     public function alive(Request $request, Hy2Online $online)
     {
-        return response()->json(['alive' => (object) $online->counts($this->node($request)->group_id ?? [])]);
+        return response()->json([
+            'alive' => (object) $online->counts($this->node($request)->group_id ?? []),
+            'alive_version' => 2,
+        ]);
     }
 
     public function reportAlive(Request $request, Hy2Online $online)
     {
         $data = $this->jsonBody($request);
-        $online->replace($request, $this->node($request)->id, $data);
-        Cache::put(CacheKey::get('SERVER_V2NODE_ONLINE_USER', $this->node($request)->id), count($data), 3600);
+        $count = $online->replace($request, $this->node($request)->id, $data);
+        Cache::put(CacheKey::get('SERVER_V2NODE_ONLINE_USER', $this->node($request)->id), $count, 3600);
         $this->heartbeat($request, 'LAST_PUSH_AT');
         return response()->json(['accepted' => true]);
     }

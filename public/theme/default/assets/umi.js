@@ -1034,11 +1034,11 @@
                 super(e),
                 this.state = {}
             }
-            subscriptionQrURL() {
+            subscriptionURL(mode) {
                 const url = String(this.props.subscribeUrl || "").trim();
                 if (!/^https?:\/\//i.test(url)) return "";
                 const name = String(window.settings.title || "").trim() || "\u8ba2\u9605";
-                return url.split("#", 1)[0] + "#" + encodeURIComponent(name);
+                return url.split("#", 1)[0] + "#" + (mode === "copy" ? this.clipboardName(name) : encodeURIComponent(name));
             }
             subscriptionClients() {
                 const clients = [
@@ -1068,6 +1068,9 @@
                 const platform = /iPhone|iPad|iPod/i.test(ua)||(/Mac/i.test(ua)&&navigator.maxTouchPoints>2)?'ios':/Android/i.test(ua)?'android':/Macintosh|Mac OS X/i.test(ua)?'macos':/Windows/i.test(ua)?'windows':/Linux|X11/i.test(ua)?'linux':'windows';
                 return platforms[platform].map(id=>clients.find(client=>client.id===id));
             }
+            clipboardName(name) {
+                return name.replace(/[^\u3400-\u4dbf\u4e00-\u9fff]+/g, encodeURIComponent);
+            }
             clientURL(client) {
                 const source = String(this.props.subscribeUrl || '').trim();
                 if (!/^https?:\/\//i.test(source)) return '';
@@ -1089,7 +1092,8 @@
                 let url;
                 try {url=flagURL(source);} catch (_) {return '';}
                 if (!url) return '';
-                const name = encodeURIComponent(String(window.settings.title||'\u8ba2\u9605'));
+                const title = String(window.settings.title||'\u8ba2\u9605');
+                const name = encodeURIComponent(title);
                 const encoded = encodeURIComponent(url);
                 const ua = navigator.userAgent || '';
                 const isMac = /Macintosh|Mac OS X/i.test(ua) && !(/iPhone|iPad|iPod/i.test(ua) || navigator.maxTouchPoints>2);
@@ -1099,7 +1103,7 @@
                     'clash-verge':'clash-verge://install-config?','clash-nyanpasu':'clash-nyanpasu://install-config?'
                 };
                 switch(client.scheme) {
-                    case 'copy':return url+'#'+name;
+                    case 'copy':return url+'#'+this.clipboardName(title);
                     case 'hiddify':return 'hiddify://import/'+url+'#'+name;
                     case 'sing-box':return 'sing-box://import-remote-profile?url='+encoded+'#'+name;
                     case 'v2rayng':return 'v2rayng://install-sub?url='+encodeURIComponent(encoded)+'#'+name;
@@ -1120,7 +1124,7 @@
                     key: "1",
                     className: "".concat(v.a.item, " subsrcibe-for-link"),
                     onClick: ()=>{
-                        f()(this.subscriptionQrURL()),
+                        f()(this.subscriptionURL("copy")),
                         a["a"].success(Object(p["formatMessage"])({
                             id: "\u590d\u5236\u6210\u529f"
                         }))
@@ -1194,7 +1198,7 @@
                     }),
                     zIndex: 2e3
                 }, c.a.createElement(h.a, {
-                    value: this.subscriptionQrURL(),
+                    value: this.subscriptionURL("qr"),
                     renderAs: "canvas"
                 }), c.a.createElement("div", {
                     style: {

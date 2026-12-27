@@ -124,6 +124,107 @@ class Hy2ContractTest extends TestCase
         $this->assertSame([],json_decode($this->send('alive')->getContent(),true)['alive']);
     }
 
+    private function reportFor(string $uuid, string ...$ips): array
+    {
+        return ['ips' => $ips, 'generation' => hash('sha256', $uuid)];
+    }
+
+    private function onlineCounts(): array
+    {
+        $response = $this->send('alive');
+        $this->assertSame(200, $response->getStatusCode(), $response->getContent());
+        $body = json_decode($response->getContent(), true);
+        $this->assertSame(2, $body['alive_version']);
+        $ids = array_column(DB::table('v2_user')->get(['id'])->toArray(), 'id');
+        $states = (new App\Modules\Core\Hy2Online())->states($ids);
+        foreach ($ids as $id) $this->assertSame($states[$id]['alive_ip'], $body['alive'][$id] ?? 0);
+        ksort($body['alive']);
+        return $body['alive'];
+    }
+
+    public function testResetFencesOldHeartbeatsWithoutTouchingOtherAccountsOrTraffic(): void
+    {
+        $clock = now()->startOfSecond();
+        Illuminate\Support\Carbon::setTestNow($clock->copy());
+        config(['v2board.server_pull_interval'=>60, 'v2board.server_push_interval'=>60]);
+        DB::statement("ALTER TABLE v2_user ADD token VARCHAR(64) DEFAULT 'fixture'");
+        DB::table('v2_user')->where('id', 1)->update(['device_limit'=>4,'u'=>25,'d'=>34]);
+        DB::table('v2_user')->insert(['id'=>2,'uuid'=>'user-2','group_id'=>1,'device_limit'=>4,'transfer_enable'=>1000]);
+        $old = $this->reportFor('user-1', '192.0.2.1', '::ffff:192.0.2.1');
+        $other = ['192.0.2.5'];
+        $this->assertSame(200, $this->send('alive','POST',[1=>$old,2=>$other])->getStatusCode());
+        $this->assertSame(200, $this->send('alive','POST',[1=>['2001:db8::1']],['X-Node-ID'=>'2'])->getStatusCode());
+        $this->assertSame([1=>2,2=>1], $this->onlineCounts());
+        $first = $this->send('users');
+        $request = Request::create('/api/v1/user/resetSecurity','GET',['user'=>['id'=>1]]);
+        $controller = new App\Http\Controllers\V1\User\UserController();
+        $result = $controller->resetSecurity($request);
+        $user = DB::table('v2_user')->find(1);
+        $this->assertNotSame('user-1', $user->uuid);
+        $this->assertNotSame('fixture', $user->token);
+        $this->assertStringContainsString($user->token, $result->getContent());
+        $this->assertSame([25,34,4],[(int)$user->u,(int)$user->d,(int)$user->device_limit]);
+        $this->assertSame([2=>1], $this->onlineCounts());
+        $new = $this->send('users','GET',null,['If-None-Match'=>$first->headers->get('ETag')]);
+        $this->assertSame(200, $new->getStatusCode());
+        $this->assertSame($user->uuid,json_decode($new->getContent(),true)['users'][0]['uuid']);
+        $this->assertSame(200,$this->send('alive','POST',[1=>$old,2=>$other])->getStatusCode());
+        $this->assertSame(200,$this->send('alive','POST',[1=>['2001:db8::1']],['X-Node-ID'=>'2'])->getStatusCode());
+        $this->assertSame([2=>1], $this->onlineCounts());
+        $current = $this->reportFor($user->uuid,'192.0.2.7');
+        $this->assertSame(200,$this->send('alive','POST',[1=>$current,2=>$other])->getStatusCode());
+        $this->assertSame(200,$this->send('alive','POST',[1=>$old,2=>$other])->getStatusCode());
+        $this->assertSame([1=>1,2=>1], $this->onlineCounts());
+        $this->assertSame(['192.0.2.7'],json_decode(DB::table('v2_hy2_online')->where('user_id',1)->value('ips'),true));
+        Illuminate\Support\Carbon::setTestNow($clock->copy()->addSeconds(136));
+        $this->assertSame([], $this->onlineCounts());
+        $this->assertSame(200,$this->send('alive','POST',[1=>$old,2=>$other])->getStatusCode());
+        $this->assertSame([2=>1], $this->onlineCounts());
+        $this->assertSame(200,$this->send('alive','POST',[1=>['192.0.2.7'],2=>$other])->getStatusCode());
+        $this->assertSame([1=>1,2=>1], $this->onlineCounts());
+        $admin = new App\Http\Controllers\V1\Admin\UserController();
+        $admin->resetSecret(Request::create('/admin/resetSecret','POST',['id'=>1]));
+        $this->assertSame([2=>1], $this->onlineCounts());
+        $this->assertSame(200,$this->send('alive','POST',[1=>$current,2=>$other])->getStatusCode());
+        $this->assertSame([2=>1], $this->onlineCounts());
+    }
+
+    public function testInvalidSnapshotsCannotClearOnlineUsersAndEmptySnapshotsRelease(): void
+    {
+        $row = $this->reportFor('user-1','192.0.2.2','::ffff:c000:202','2001:db8::1','2001:0db8::01');
+        $this->assertSame(200,$this->send('alive','POST',[1=>$row])->getStatusCode());
+        $this->assertSame([1=>2],$this->onlineCounts());
+        foreach ([
+            ['generation'=>'broken','ips'=>[]],['ips'=>['192.0.2.1']],['generation'=>hash('sha256','x')],
+            ['generation'=>null,'ips'=>[]],$this->reportFor('user-1','broken'),
+            ['ips'=>array_fill(0,257,'192.0.2.2'),'generation'=>hash('sha256','user-1')],
+        ] as $invalid) {
+            $this->assertSame(422,$this->send('alive','POST',[1=>$invalid])->getStatusCode());
+            $this->assertSame([1=>2],$this->onlineCounts());
+        }
+        $this->assertSame(200,$this->send('alive','POST',[1=>$this->reportFor('user-1')])->getStatusCode());
+        $this->assertSame([],$this->onlineCounts());
+        $this->assertSame(0,DB::table('v2_hy2_online')->count());
+    }
+
+    public function testResetRollbackPreservesBothCredentialsAndOnlineData(): void
+    {
+        DB::statement("ALTER TABLE v2_user ADD token VARCHAR(64) DEFAULT 'fixture'");
+        $this->assertSame(200,$this->send('alive','POST',[1=>['192.0.2.10']])->getStatusCode());
+        DB::beginTransaction();
+        try {
+            $this->assertTrue(App\Modules\Core\Hy2Online::resetCredentials(App\Models\User::find(1)));
+            $this->assertSame([], $this->onlineCounts());
+        } finally {
+            DB::rollBack();
+        }
+        $user=DB::table('v2_user')->find(1);
+        $this->assertSame(['user-1','fixture'],[$user->uuid,$user->token]);
+        $this->assertSame([1=>1],$this->onlineCounts());
+        $this->assertSame(200,$this->send('alive','POST',[1=>['192.0.2.11','192.0.2.12']])->getStatusCode());
+        $this->assertSame([1=>2],$this->onlineCounts());
+    }
+
     public function testFractionalRateDoesNotChangeStatsOrReplayCharge(): void
     {
         DB::table('v2_server_v2node')->where('id',1)->update(['rate'=>1.5]);
@@ -171,7 +272,7 @@ class Hy2ContractTest extends TestCase
         config(['v2board.server_push_interval'=>300]);
         $this->assertSame(200,$this->send('alive','POST',['1'=>['192.0.2.3']])->getStatusCode());
         $row=DB::table('v2_hy2_online')->first();
-        $this->assertSame(930,(int)$row->expires_at-(int)$row->observed_at);
+        $this->assertSame(615,(int)$row->expires_at-(int)$row->observed_at);
         Illuminate\Support\Carbon::setTestNow(Illuminate\Support\Carbon::createFromTimestamp($now+400));
         $state=(new App\Modules\Core\Hy2Online())->states([1]);
         $this->assertSame(1,$state[1]['alive_ip']);$this->assertSame($now+11,(int)$state[1]['v2node1']['lastupdateAt']);

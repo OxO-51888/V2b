@@ -41,9 +41,12 @@ class SubscriptionRuleExplanationService
     public function explain(SubscriptionRuleLog $log)
     {
         $ruleType = (string)($log->rule_type ?: ($log->rule ? $log->rule->type : ''));
-        $action = $this->normalizeAction((string)$log->action, (string)$log->ai_decision);
+        $exit = $log->reason === SubscriptionRuleLog::NODE_EXIT_BYPASS;
+        $action = $exit
+            ? ['status' => 'recorded', 'text' => 'IP 检查豁免', 'severity' => 'info']
+            : $this->normalizeAction((string)$log->action, (string)$log->ai_decision);
         $copy = $this->copyFor($log, $ruleType, (string)$log->reason, (string)$log->matched_value);
-        if ($log->ai_decision === 'pending') {
+        if (!$exit && $log->ai_decision === 'pending') {
             $copy = [
                 'title' => '安全审核暂未完成',
                 'summary' => '本次尚未取得审核结论，不代表账号被判定违规。',
@@ -63,9 +66,9 @@ class SubscriptionRuleExplanationService
             'rule_type' => $ruleType,
             'rule_name' => $log->rule ? $log->rule->name : '',
             'client' => $this->clientName((string)$log->user_agent, (string)$log->flag),
-            'risk_score' => $log->ai_score !== null ? (int)$log->ai_score : null,
-            'ai_decision' => $log->ai_decision,
-            'ai_reason' => $this->safeAiReason((string)$log->ai_reason),
+            'risk_score' => !$exit && $log->ai_score !== null ? (int)$log->ai_score : null,
+            'ai_decision' => $exit ? null : $log->ai_decision,
+            'ai_reason' => $exit ? '' : $this->safeAiReason((string)$log->ai_reason),
         ];
     }
 
@@ -245,11 +248,21 @@ class SubscriptionRuleExplanationService
                     'advice' => '建议立即重置订阅，并只在自己的设备上使用。如果是家庭多设备，请先关闭代理连接，再重新导入订阅，不要挂着节点添加订阅。'
                 ];
 
-            case 'node_exit_ip_bypass':
+            case SubscriptionRuleLog::NODE_EXIT_BYPASS:
+                $result = match ($matchedValue) {
+                    'exit:generated' => '服务器已生成订阅响应，是否导入成功请以客户端为准。',
+                    'exit:no_nodes' => '本次没有可下发的节点。',
+                    'exit:empty' => '本次订阅响应为空。',
+                    'exit:probe' => '本次是检查请求，没有下载订阅。',
+                    'exit:http:403' => '本次请求被拒绝，未下发订阅。',
+                    'exit:http:429', 'exit:http:503' => '本次未下发订阅，请稍后重试。',
+                    default => preg_match('/^exit:http:[1-5]\d{2}$/D', $matchedValue)
+                        ? '本次请求未返回正常订阅响应。' : '此记录没有确认最终下发结果。',
+                };
                 return [
-                    'title' => '刚才是节点自己来确认订阅啦',
-                    'summary' => 'AI小助手认出这是本站可信节点的出口 IP，不是别人拿着你的订阅乱用。',
-                    'advice' => '这类记录不用处理，系统已经自动放行。如果你还是更新失败，把客户端名称发给客服就好。'
+                    'title' => '通过节点访问订阅',
+                    'summary' => '已识别本站节点出口，跳过同一 IP 多用户检查。',
+                    'advice' => $result,
                 ];
 
             default:

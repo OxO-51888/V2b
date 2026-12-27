@@ -25,7 +25,7 @@ class SubscriptionRuleController extends Controller
     private const CLOUDFLARE_SYNC_INTERVAL = 86400;
     private const CLOUDFLARE_SYNC_FAILURE_CACHE_KEY = 'SUBSCRIPTION_RULE_CLOUDFLARE_SYNC_FAILURE_AT';
     private const CLOUDFLARE_SYNC_FAILURE_RETRY = 3600;
-    private const NODE_ALIVE_REMARK = '超过所设在线IP阈值且连续3个两分钟窗口出现至少3组稳定网络时，执行所选动作。仅记录不拦截；不下发节点暂停订阅10分钟但不重置凭据；AI审查确认高风险或选择重置时才重置凭据，24小时内不重复重置。';
+    private const NODE_ALIVE_REMARK = '在线 IP 连续超限满 5 分钟，且至少 3 组网络持续出现，才执行所选动作。仅记录不拦截；不下发节点暂停订阅 10 分钟；AI 审查须明确拒绝且达到风险分阈值才重置。重置后 24 小时内不重复重置。';
     private const RULE_DEFAULTS = [
         'pull_frequency' => ['condition' => 30, 'name' => '5分钟同订阅超过%d次'],
         'ip_spread' => ['condition' => 8, 'name' => '10分钟同订阅超过%d个真实IP'],
@@ -88,6 +88,9 @@ class SubscriptionRuleController extends Controller
     {
         $limit = (int)$request->input('limit', 30);
         $limit = max(1, min($limit, 100));
+        if ($request->boolean('board')) {
+            return $this->boardLogs($request, $limit);
+        }
 
         return response([
             'data' => SubscriptionRuleLog::with(['rule:id,name,type', 'user:id,email'])
@@ -95,6 +98,50 @@ class SubscriptionRuleController extends Controller
                 ->limit($limit)
                 ->get()
         ]);
+    }
+
+    private function boardLogs(Request $request, int $limit)
+    {
+        $today = now()->startOfDay()->timestamp;
+        $logs = SubscriptionRuleLog::query();
+        $bypass = "reason = 'node_exit_ip_bypass'";
+        $hit = "COALESCE(reason, '') <> 'node_exit_ip_bypass'";
+        // A node report is not a denied subscription download. A blocked review
+        // can also be inside the reset cooldown, so only count confirmed writes.
+        $blocked = "(action IN ('no_nodes','block','empty_subscription','rate_limit')
+            OR (rule_type <> 'node_alive_ip_over_limit' AND (action = 'reset_subscribe' OR ai_decision = 'block')))";
+        $reset = "reason LIKE '%|reset:ok'";
+        $todayHit = "$hit AND created_at >= ?";
+        $stats = (clone $logs)->select('rule_id')
+            ->selectRaw("SUM(CASE WHEN $todayHit THEN 1 ELSE 0 END) AS hits", [$today])
+            ->selectRaw("SUM(CASE WHEN $todayHit AND $blocked THEN 1 ELSE 0 END) AS blocked", [$today])
+            ->selectRaw("SUM(CASE WHEN $todayHit AND $reset THEN 1 ELSE 0 END) AS resets", [$today])
+            ->selectRaw("COUNT(DISTINCT CASE WHEN $todayHit THEN user_id END) AS users", [$today])
+            ->selectRaw("MAX(CASE WHEN $hit THEN created_at END) AS last_hit")
+            ->selectRaw("SUM(CASE WHEN $bypass AND created_at >= ? THEN 1 ELSE 0 END) AS bypassed", [$today])
+            ->groupBy('rule_id')->toBase()->get()->keyBy('rule_id');
+
+        $metric = $request->input('metric', 'hits');
+        $logs->whereRaw($metric === 'bypass' ? $bypass : $hit);
+        if ($metric === 'blocked') $logs->whereRaw($blocked);
+        if ($metric === 'resets') $logs->whereRaw($reset);
+        if ($request->boolean('today')) $logs->where('created_at', '>=', $today);
+        if ($id = (int)$request->input('rule_id')) $logs->where('rule_id', $id);
+        if ($metric === 'users') {
+            // Choose one hit per user before paging to avoid duplicates on older pages.
+            $latest = (clone $logs)->whereNotNull('user_id')->selectRaw('MAX(id)')->groupBy('user_id');
+            $logs->whereIn('id', $latest);
+        }
+        if ($before = (int)$request->input('before')) $logs->where('id', '<', $before);
+        $rows = $logs->select(['id','created_at','rule_id','rule_type','user_id','client_ip','proxy_ip',
+            'action','reason','matched_value','user_agent','ai_decision','ai_score','ai_reason'])
+            ->with('user:id,email')->orderByDesc('id')->limit($limit + 1)->get();
+        return response(['data' => [
+            'stats' => $stats,
+            'bypassed' => $stats->sum('bypassed'),
+            'more' => $rows->count() > $limit,
+            'rows' => $rows->take($limit)->each->append('reset_result')->values(),
+        ]])->header('Cache-Control', 'private, no-store');
     }
 
     public function clearLogs(Request $request)
@@ -206,6 +253,7 @@ class SubscriptionRuleController extends Controller
 
         $limit = max(10, min((int)($config['ai_risk_log_limit'] ?? 80), 200));
         $logs = SubscriptionRuleLog::with(['rule:id,name,type'])
+            ->forRiskAnalysis()
             ->orderBy('id', 'DESC')
             ->limit($limit)
             ->get();

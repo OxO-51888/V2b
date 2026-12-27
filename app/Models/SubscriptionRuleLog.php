@@ -6,6 +6,15 @@ use Illuminate\Database\Eloquent\Model;
 
 class SubscriptionRuleLog extends Model
 {
+    public const NODE_EXIT_BYPASS = 'node_exit_ip_bypass';
+
+    public function scopeForRiskAnalysis($query)
+    {
+        return $query->where(function ($q) {
+            $q->whereNull('reason')->orWhere('reason', '<>', self::NODE_EXIT_BYPASS);
+        });
+    }
+
     protected $table = 'v2_subscription_rule_log';
     protected $dateFormat = 'U';
     protected $guarded = ['id'];
@@ -15,6 +24,29 @@ class SubscriptionRuleLog extends Model
         'created_at' => 'timestamp',
         'updated_at' => 'timestamp'
     ];
+
+    // Keep the original reason visible to the policy, AI and user explanation code.
+    public function getReasonAttribute($value)
+    {
+        return is_string($value) ? explode('|reset:', $value, 2)[0] : $value;
+    }
+
+    public function getResetResultAttribute()
+    {
+        return explode('|reset:', (string)($this->attributes['reason'] ?? ''), 2)[1] ?? null;
+    }
+
+    public function recordResetResult(string $result): void
+    {
+        try {
+            $reason = $this->getRawOriginal('reason');
+            $tagged = $reason . '|reset:' . $result;
+            if (!$reason || strlen($tagged) > 64 || str_contains($reason, '|reset:')) return;
+            static::whereKey($this->getKey())->where('reason', $reason)->update(['reason' => $tagged]);
+        } catch (\Throwable $ignored) {
+            // An audit write must never change the outcome of an already attempted reset.
+        }
+    }
 
     public function rule()
     {

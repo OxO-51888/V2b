@@ -3,7 +3,6 @@
 namespace Tests\Unit;
 
 use App\Http\Middleware\Client;
-use App\Models\SubscriptionRule;
 use App\Services\AiRiskService;
 use App\Services\SubscriptionRuleService;
 use Illuminate\Http\Request;
@@ -25,22 +24,6 @@ class SubscriptionPullFrequencyTest extends TestCase
 
         $this->assertFalse($this->invoke($service, 'pullFrequencyThresholdExceeded', [10, 10]));
         $this->assertTrue($this->invoke($service, 'pullFrequencyThresholdExceeded', [11, 10]));
-    }
-
-    public function test_frequency_rule_never_routes_a_known_proxy_client_to_ai(): void
-    {
-        $rule = new SubscriptionRule();
-        $rule->type = 'pull_frequency';
-        $request = Request::create('/api/v1/client/subscribe', 'GET', ['flag' => 'meta']);
-        $request->headers->set('User-Agent', 'mihomo.party/v1.8.7 (clash.meta)');
-
-        $review = $this->invoke(
-            new SubscriptionRuleService(),
-            'shouldAiReviewAmbiguousRequest',
-            [$rule, $request]
-        );
-
-        $this->assertFalse($review);
     }
 
     public function test_block_response_is_429_with_retry_after_and_not_an_empty_success(): void
@@ -133,7 +116,6 @@ class SubscriptionPullFrequencyTest extends TestCase
     private function invoke($object, $method, array $arguments = [])
     {
         $reflection = new ReflectionMethod($object, $method);
-        $reflection->setAccessible(true);
 
         return $reflection->invokeArgs($reflection->isStatic() ? null : $object, $arguments);
     }

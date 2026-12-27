@@ -57,36 +57,50 @@ class TicketService {
         }
 
         $lastUserMessageId = $lastUserMessage->id;
-        $context = $this->buildAiTicketContext($ticket, $lastUserMessage->message, $source);
-
-        $aiRiskService = new AiRiskService();
-        $skipReason = $aiRiskService->ticketAutoReplySkipReason($context);
-        if ($skipReason) {
-            Log::info('ticket AI auto reply skipped by policy', [
-                'ticket_id' => $ticket->id,
-                'reason' => $skipReason
-            ]);
-            return false;
-        }
-
+        $stage = 'context';
         try {
+            $context = $this->buildAiTicketContext($ticket, $lastUserMessage->message, $source);
+            $aiRiskService = new AiRiskService();
+            $skipReason = $aiRiskService->ticketAutoReplySkipReason($context);
+            if ($skipReason) {
+                Log::info('ticket AI auto reply skipped by policy: ' . $skipReason);
+                return false;
+            }
+
+            $stage = 'generation';
             $draft = $aiRiskService->generateTicketReplyDraft($context, (array)config('v2board', []));
             $blockReason = $aiRiskService->ticketAutoPublishBlockReason($draft, $context);
             if ($blockReason) {
-                Log::warning('ticket AI auto reply blocked by publish gate', [
-                    'ticket_id' => $ticket->id,
-                    'reason' => $blockReason
-                ]);
+                Log::warning('ticket AI auto reply blocked by publish gate: ' . $blockReason);
                 return false;
             }
-            return $this->createAiReplyMessage($ticket, $lastUserMessageId, $adminId, $draft, (int)$lastUserMessage->revision);
+            $stage = 'publication';
+            $sent = $this->createAiReplyMessage($ticket, $lastUserMessageId, $adminId, $draft, (int)$lastUserMessage->revision);
+            if (!$sent) Log::info('ticket AI auto reply skipped: state_changed');
+            return $sent;
         } catch (Throwable $exception) {
-            Log::warning('ticket AI auto reply failed', [
-                'ticket_id' => $ticket->id,
-                'message' => $exception->getMessage()
-            ]);
+            Log::warning('ticket AI auto reply failed: ' . $stage . '/' . $this->failureCategory($exception));
             return false;
         }
+    }
+
+    // The database logger redacts free-form context. Only emit fixed, non-sensitive labels.
+    private function failureCategory(Throwable $error): string
+    {
+        if ($error instanceof \GuzzleHttp\Exception\ConnectException) return 'connection_or_timeout';
+        if ($error instanceof \Illuminate\Database\QueryException) return 'database';
+        if (in_array($error->getCode(), [400, 401, 403, 404, 408, 429, 500, 502, 503, 504], true)) {
+            return 'http_' . $error->getCode();
+        }
+        return match ($error->getMessage()) {
+            '工单复核格式异常，未自动发送' => 'review_format',
+            '工单草稿需要人工复核，未自动发送' => 'review_rejected',
+            '工单回复方向未完成复核，未自动发送' => 'direction_not_reviewed',
+            'ticket OpenAI response was truncated; not published' => 'truncated',
+            'ticket AI returned empty response', 'ticket OpenAI returned empty response' => 'empty',
+            'ticket OpenAI API key is empty', 'ticket AI base URL is empty', 'ticket AI model is empty' => 'configuration',
+            default => 'other',
+        };
     }
 
     private function createAiReplyMessage(Ticket $ticket, $lastUserMessageId, $adminId, $message, ?int $revision = null): bool

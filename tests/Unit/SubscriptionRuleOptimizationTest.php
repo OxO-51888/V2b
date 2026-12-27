@@ -3,7 +3,9 @@
 namespace Tests\Unit;
 
 use App\Http\Controllers\V1\Admin\SubscriptionRuleController;
+use App\Http\Controllers\V2\Server\Hy2Controller;
 use App\Models\SubscriptionRule;
+use App\Models\SubscriptionRuleLog;
 use App\Models\User;
 use App\Modules\Core\NodeExitIpService;
 use App\Modules\Security\AiRiskService;
@@ -115,11 +117,74 @@ class SubscriptionRuleOptimizationTest extends TestCase
         $service = new NodeExitIpService();
         $r = $this->request('2001:db8:100::1', 'node', ['X-Forwarded-For' => '2001:db8:200::9']);
         $record = $service->observe($r, 'v2ray', 1, 'fixture');
-        $this->assertSame('2001:db8:200::9', $record['ip']);
+        $this->assertNull($record);
+        $this->assertFalse($service->isNodeExitIp('2001:db8:200::9'));
+        $record = $service->observe($r, 'v2ray', 1, 'fixture', '198.51.100.55');
+        $this->assertSame('198.51.100.55', $record['ip']);
+        $this->assertSame('', $record['proxy_ip']);
         $this->assertTrue($service->isNodeExitIp($record['ip']));
+        $this->assertNull($service->observe($r, 'v2ray', 1, 'fixture', '2001:db8::11'));
+        $this->assertNull($service->observe($r, 'v2ray', 1, 'fixture', '1.1.1.1'));
+        $r->headers->set('X-Forwarded-For', '203.0.113.1, 2001:db8:200::9');
+        $this->assertNull($service->observe($r, 'v2ray', 1, 'fixture'));
+        $this->assertFalse($service->isNodeExitIp('203.0.113.1'));
+        $r->headers->set('X-Forwarded-For', '203.0.113.9');
+        $this->assertSame('203.0.113.9', $service->observe($r, 'v2ray', 1, 'fixture', '198.51.100.55')['ip']);
         $untrusted = $this->request('198.51.100.9', 'node', ['X-Real-IP' => '203.0.113.9']);
         $this->assertSame('198.51.100.9', $service->observe($untrusted, 'v2ray', 2)['ip']);
         $this->assertNull($service->observe($this->request('192.0.2.10'), 'v2ray', 3));
+    }
+
+    public function test_ipv6_node_heartbeat_uses_real_ipv4_line_and_collapses_website_aliases(): void
+    {
+        Schema::create('v2_server_v2node', function (Blueprint $t) {
+            $t->integer('id'); $t->integer('parent_id')->nullable(); $t->integer('show');
+            $t->string('name'); $t->string('host');
+        });
+        $parent = ['id'=>1, 'name'=>'香港', 'host'=>'1.1.1.1', 'show'=>0, 'parent_id'=>null];
+        $lines = [
+            ['id'=>2, 'name'=>'1元100G https://site.invalid', 'host'=>'192.0.2.111', 'show'=>1, 'parent_id'=>1],
+            ['id'=>3, 'name'=>'香港 00', 'host'=>'192.0.2.112', 'show'=>0, 'parent_id'=>1],
+            ['id'=>4, 'name'=>'香港 01', 'host'=>'hk.invalid', 'show'=>1, 'parent_id'=>1],
+            ['id'=>5, 'name'=>'香港 02', 'host'=>'203.0.113.8', 'show'=>1, 'parent_id'=>1],
+        ];
+        DB::table('v2_server_v2node')->insert($lines);
+        Cache::put('SUB_RULE_NODE_A:' . sha1('hk.invalid'), ['203.0.113.8'], 15);
+        $r = $this->request('2001:db8:100::1', 'node', ['X-Forwarded-For'=>'2001:db8:200::3']);
+        $r->attributes->set('hy2_node', (object)$parent);
+        $this->invoke(new Hy2Controller(), 'heartbeat', [$r, 'LAST_CHECK_AT']);
+        $service = new NodeExitIpService();
+        $this->assertTrue($service->isNodeExitIp('203.0.113.8'));
+        $this->assertFalse($service->isNodeExitIp('192.0.2.111'));
+        $this->assertFalse($service->isNodeExitIp('192.0.2.112'));
+        $this->assertNull($service->observe($this->request(), 'v2node', 2, $lines[0]['name']));
+        $servers = array_map(fn ($line) => ['type'=>'v2node'] + $line, [$parent, ...$lines]);
+        $reported = $this->invoke($service, 'markReportedRecords', [$this->invoke($service, 'records')]);
+        foreach ([$reported, []] as $initial) {
+            $result = $this->invoke($service, 'mergeConfiguredServers', [$initial, $servers]);
+            $this->assertSame(['ip:203.0.113.8'], array_keys($result));
+            $row = reset($result);
+            $this->assertSame('香港', $row['node_name']);
+            $this->assertSame(['v2node:1'], array_keys($row['nodes']));
+            $this->assertSame((bool)$initial, $row['reported']);
+        }
+    }
+
+    public function test_cached_v6_and_website_reports_never_bypass_subscription_rules(): void
+    {
+        Cache::put('SUB_RULE_NODE_EXIT_IPS', [
+            ['ip'=>'2001:db8::7','node_id'=>'1','node_name'=>'fixture','last_seen_at'=>time()],
+            ['ip'=>'192.0.2.20','node_id'=>'2','node_name'=>'官网','last_seen_at'=>time()],
+            ['ip'=>'192.0.2.21','node_id'=>'3','node_name'=>'real','proxy_ip'=>'2001:db8::4','last_seen_at'=>time()],
+        ], 240);
+        $service = new NodeExitIpService();
+        $this->assertFalse($service->isNodeExitIp('2001:db8::7'));
+        $this->assertFalse($service->isNodeExitIp('192.0.2.20'));
+        $this->assertTrue($service->isNodeExitIp('192.0.2.21'));
+        $records = $this->invoke($service, 'records');
+        $this->assertSame(['ip:192.0.2.21'], array_keys($records));
+        $this->assertSame('', $records['ip:192.0.2.21']['proxy_ip']);
+        $this->assertCount(3, Cache::get('SUB_RULE_NODE_EXIT_IPS'));
     }
 
     public function test_expired_ip_spread_entries_are_pruned_without_losing_recent_ones(): void
@@ -170,7 +235,70 @@ class SubscriptionRuleOptimizationTest extends TestCase
         $this->assertSame($before, $u->getAttributes());
     }
 
-    public function test_node_exit_bypass_is_limited_to_same_ip_multi_user_rule(): void
+    public function test_v2rayng_with_core_version_is_not_a_different_app(): void
+    {
+        $this->rule('flag_ua_mismatch', 'no_nodes');
+        $service = new SubscriptionRuleService();
+        $u = $this->user();
+        foreach ([
+            ['v2rayNG/1.9 sing-box/1.11.15', 'v2rayng', null],
+            ['v2rayNG/1.10 (sing-box/1.12)', 'V2RayNG', null],
+            ['sing-box/1.12', 'v2rayng', 403],
+            ['v2rayNG/1.9 sing-box/1.11.15', 'clash', 403],
+            ['Shadowrocket/2.2', 'v2rayng', 403],
+            ['Clash Party/1.8', 'shadowrocket', 403],
+        ] as [$agent, $flag, $expected]) {
+            $r = $this->request('198.51.100.10', $agent);
+            $r->query->set('flag', $flag);
+            $this->assertSame($expected, $service->guardSubscribe($r, $u)?->getStatusCode(), $agent);
+        }
+        $this->assertSame(4, SubscriptionRuleLog::forRiskAnalysis()->count());
+    }
+
+    public function test_exit_audit_separates_results_without_marking_an_ai_decision(): void
+    {
+        $this->rule('ip_multi_user', 'ai_review', 1);
+        $service = new SubscriptionRuleService();
+        $u = $this->user();
+        (new NodeExitIpService())->observe($this->request(), 'v2node', 1);
+        $explain = new \App\Modules\Security\SubscriptionRuleExplanationService();
+        foreach ([
+            ['GET', 403, 'denied', [], 'exit:http:403'],
+            ['GET', 503, 'pending', [], 'exit:http:503'],
+            ['GET', 200, '', [], 'exit:no_nodes'],
+            ['GET', 200, '', [1], 'exit:empty'],
+            ['GET', 200, 'fixture', [1], 'exit:generated'],
+            ['GET', 200, 'fixture', [1], 'exit:generated'],
+            ['HEAD', 200, '', [1], 'exit:probe'],
+            ['GET', null, '', [1], 'exit:unknown'],
+        ] as [$method, $status, $body, $nodes, $expected]) {
+            $r = $this->request();
+            $r->setMethod($method);
+            $this->assertNull($service->guardSubscribe($r, $u));
+            $r->attributes->set('subscription_response_audit', ['eligible_nodes'=>$nodes]);
+            $service->recordNodeExitResult($r, $u, $status === null ? null : response($body, $status));
+            $log = SubscriptionRuleLog::orderByDesc('id')->firstOrFail();
+            $this->assertSame($expected, $log->matched_value);
+            $this->assertSame('audit', $log->action);
+            $this->assertNull($log->ai_decision);
+            $this->assertNull($log->ai_score);
+            $this->assertSame('recorded', $explain->explain($log)['status']);
+        }
+        $this->assertSame(7, SubscriptionRuleLog::count());
+        $this->assertSame(0, SubscriptionRuleLog::forRiskAnalysis()->count());
+        $log->matched_value = '198.51.100.9';
+        $log->ai_decision = 'allow';
+        $log->ai_score = 0;
+        $log->ai_reason = 'legacy';
+        $view = $explain->explain($log);
+        $this->assertSame('recorded', $view['status']);
+        $this->assertNull($view['ai_decision']);
+        $this->assertNull($view['risk_score']);
+        $this->assertSame('', $view['ai_reason']);
+        $this->assertStringContainsString('没有确认', $view['advice']);
+    }
+
+    public function test_node_exit_bypass_does_not_skip_user_agent_checks(): void
     {
         $this->rule('ip_multi_user', 'no_nodes', 1);
         $this->rule('ua_cli_fetch');
@@ -179,6 +307,106 @@ class SubscriptionRuleOptimizationTest extends TestCase
         Cache::put('SUB_RULE_IP_USERS_' . md5('198.51.100.9'), [1 => time(), 2 => time()], 600);
         $this->assertNull((new SubscriptionRuleService())->guardSubscribe($r, $u));
         $this->assertSame(403, (new SubscriptionRuleService())->guardSubscribe($this->request('198.51.100.9', 'curl/8'), $u)->getStatusCode());
+    }
+
+    public function test_switching_exits_does_not_count_toward_spread_or_hide_real_sources(): void
+    {
+        $this->rule('ip_spread', 'no_nodes', 5);
+        $this->rule('ip_multi_user', 'no_nodes', 5);
+        $u = $this->user();
+        $before = $u->getAttributes();
+        $key = 'SUB_RULE_IP_SPREAD_' . $u->id . '_' . $u->token;
+        $service = new SubscriptionRuleService();
+        $exits = new NodeExitIpService();
+        $ordinary = [];
+        foreach (range(1, 5) as $i) $ordinary['198.51.100.' . $i] = time() - 10;
+        Cache::put($key, $ordinary + ['203.0.113.1' => time() - 5], 600);
+        foreach (range(1, 9) as $i) {
+            $ip = '203.0.113.' . $i;
+            $exits->observe($this->request($ip), 'v2node', $i);
+            $via = $this->request('192.0.2.10', 'Clash', ['X-Forwarded-For' => $ip]);
+            $this->assertNull($service->guardSubscribe($via, $u));
+            $this->assertSame($i - 1, SubscriptionRuleLog::where('reason', 'node_exit_ip_bypass')->count());
+            $service->recordNodeExitResult($via, $u, response('', 403));
+            $this->assertSame($ordinary, Cache::get($key));
+        }
+        $this->assertSame(9, SubscriptionRuleLog::where('reason', 'node_exit_ip_bypass')->count());
+        $this->assertSame(0, SubscriptionRuleLog::forRiskAnalysis()->count());
+        $this->assertSame(403, $service->guardSubscribe($this->request('198.51.100.6'), $u)->getStatusCode());
+        $this->assertSame('ip_spread', SubscriptionRuleLog::forRiskAnalysis()->sole()->rule_type);
+        $this->assertSame($before, $u->getAttributes());
+    }
+
+    public function test_spread_alone_rejects_spoofed_headers_and_stale_node_reports(): void
+    {
+        $this->rule('ip_spread', 'no_nodes', 1);
+        $u = $this->user();
+        $service = new SubscriptionRuleService();
+        $node = $this->request('203.0.113.20');
+        (new NodeExitIpService())->observe($node, 'v2node', 10);
+        $this->assertNull($service->guardSubscribe($node, $u));
+        $key = 'SUB_RULE_IP_SPREAD_' . $u->id . '_' . $u->token;
+        $this->assertFalse(Cache::has($key));
+        $direct = $this->request('198.51.100.9', 'Clash', ['X-Forwarded-For'=>'203.0.113.20']);
+        $this->assertNull($service->guardSubscribe($direct, $u));
+        $this->assertSame(['198.51.100.9'], array_keys(Cache::get($key)));
+        $cacheKey = 'SUB_RULE_NODE_HEARTBEAT_V2:v2node:10';
+        $report = Cache::get($cacheKey);
+        $report['last_seen_at'] = time() - 130;
+        Cache::put($cacheKey, $report, 60);
+        $this->assertNull($service->guardSubscribe($node, $u));
+        $this->assertSame('grace', (new NodeExitIpService())->snapshot()['records'][0]['source']);
+        $report['last_seen_at'] = time() - 181;
+        Cache::put($cacheKey, $report, 60);
+        $this->assertSame(403, $service->guardSubscribe($node, $u)->getStatusCode());
+    }
+
+    public function test_frequency_limit_still_applies_to_node_exits(): void
+    {
+        $this->rule('ip_spread', 'no_nodes', 1);
+        $this->rule('pull_frequency', 'no_nodes', 1);
+        $u = $this->user();
+        $service = new SubscriptionRuleService();
+        $r = $this->request('203.0.113.20');
+        (new NodeExitIpService())->observe($r, 'v2node', 10);
+        $this->assertNull($service->guardSubscribe($r, $u));
+        $this->assertSame(429, $service->guardSubscribe($r, $u)->getStatusCode());
+        $this->assertSame('pull_frequency', SubscriptionRuleLog::sole()->rule_type);
+    }
+
+    public function test_exit_audits_never_displace_real_ai_history_or_enter_batch_samples(): void
+    {
+        $u = $this->user();
+        $rule = $this->rule('node_alive_ip_over_limit', 'ai_review', 8);
+        $ai = new StubSubscriptionAi();
+        foreach (range(1, 12) as $i) {
+            SubscriptionRuleLog::create(['rule_type'=>'ip_spread', 'user_id'=>$u->id,
+                'reason'=>$i === 1 ? null : 'ip_spread', 'action'=>'ai_review', 'user_agent'=>'Clash']);
+        }
+        foreach (range(1, 15) as $i) {
+            SubscriptionRuleLog::create(['rule_type'=>'ip_multi_user', 'user_id'=>$u->id,
+                'reason'=>'node_exit_ip_bypass', 'action'=>'audit', 'user_agent'=>'exit-only-fixture']);
+        }
+        $payload = $this->invoke($ai, 'buildRealtimePayload', [$this->request(), $u, $rule, $rule->type, '']);
+        $this->assertSame(12, $payload['user_snapshot']['recent_rule_hits']);
+        $this->assertSame(['ip_spread'=>12], array_count_values(array_column($payload['recent_same_user_hits'], 'rule_type')));
+        $logs = SubscriptionRuleLog::with('rule')->orderByDesc('id')->get();
+        $this->assertCount(27, $logs);
+        $batch = $this->invoke($ai, 'buildLogPayload', [$logs]);
+        $this->assertSame(12, $batch['sample_count']);
+        $this->assertSame(['ip_spread'=>12], $batch['top_rules']);
+        $this->assertStringNotContainsString('exit-only-fixture', json_encode([$payload, $batch]));
+        $this->assertStringNotContainsString('node_exit_ip_bypass', json_encode([$payload, $batch]));
+    }
+
+    public function test_only_exit_audits_produce_an_empty_ai_analysis(): void
+    {
+        config(['v2board.ai_risk_enable'=>true, 'v2board.ai_risk_api_key'=>'fixture-only']);
+        SubscriptionRuleLog::create(['rule_type'=>'ip_multi_user','user_id'=>77,
+            'reason'=>'node_exit_ip_bypass','action'=>'audit']);
+        $response = (new SubscriptionRuleController())->aiAnalyze($this->request());
+        $this->assertSame(0, $response->getOriginalContent()['data']['sample_count']);
+        $this->assertSame(1, SubscriptionRuleLog::count());
     }
 
     public function test_all_historical_client_exceptions_are_shared_with_ai(): void
@@ -212,14 +440,23 @@ class SubscriptionRuleOptimizationTest extends TestCase
         $this->assertSame(0, DB::table('v2_subscription_rule_log')->count());
     }
 
-    public function test_deterministic_rules_skip_ai_and_do_not_claim_a_model_call(): void
+    public function test_configured_ai_review_never_short_circuits_to_a_local_verdict(): void
     {
         $service = new StubSubscriptionAi();
         config(['v2board.ai_risk_enable' => true, 'v2board.ai_risk_api_key' => 'fixture-only']);
-        $result = $service->reviewSubscriptionRequest($this->request('198.51.100.9', 'curl/8'), $this->user(), $this->rule('ua_cli_fetch', 'ai_review'), 'fixture');
-        $this->assertTrue($result['block']); $this->assertSame('local_rule', $result['source']);
-        $this->assertSame(0, $service->calls);
-        $this->assertNull(Cache::get('SUBSCRIPTION_RULE_AI_RUNTIME_STATUS'));
+        $service->reply = '{"decision":"allow","risk_score":12,"reason":"fixture"}';
+        $types = ['ua_scanner', 'ua_cli_fetch', 'ua_api_fetch', 'empty_user_agent', 'ua_browser',
+            'ua_social', 'header_browser_context', 'direct_ip_host', 'head_method_probe',
+            'converter_query', 'untrusted_proxy_header'];
+        foreach ($types as $i => $type) {
+            $result = $service->reviewSubscriptionRequest(
+                $this->request('198.51.100.9', 'curl/8'), $this->user(), $this->rule($type, 'ai_review'), 'fixture'
+            );
+            $this->assertSame($i + 1, $service->calls, $type);
+            $this->assertSame('allow', $result['decision'], $type);
+            $this->assertFalse($result['block'], $type);
+            $this->assertSame(12, $result['risk_score'], $type);
+        }
     }
 
     public function test_ai_budget_cache_and_global_slots_preserve_fallback(): void
@@ -272,12 +509,13 @@ class StubSubscriptionAi extends AiRiskService
 {
     public int $calls = 0;
     public int $budget = 0;
+    public string $reply = '{"decision":"block","risk_score":95,"reason":"fixture"}';
     public bool $fail = false;
 
     protected function callModel(array $config, array $messages, $timeout, $maxTokens)
     {
         $this->calls++; $this->budget = $timeout;
         if ($this->fail) throw new \RuntimeException('sensitive upstream error');
-        return '{"decision":"block","risk_score":95,"reason":"fixture"}';
+        return $this->reply;
     }
 }

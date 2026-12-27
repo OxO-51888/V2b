@@ -8,9 +8,10 @@ use App\Services\NodeExitIpService;
 use App\Models\SubscriptionRule;
 use App\Models\SubscriptionRuleLog;
 use App\Models\User;
-use App\Utils\Helper;
+use App\Modules\Core\Hy2Online;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Symfony\Component\HttpFoundation\Response;
 use Throwable;
 
 class SubscriptionRuleService
@@ -18,9 +19,8 @@ class SubscriptionRuleService
     private ?\Illuminate\Database\Eloquent\Collection $enabledRules = null;
     private const NODE_ALIVE_AI_REVIEW_LIMIT = 8;
     private const NODE_ALIVE_MIN_NETWORK_GROUPS = 3;
-    private const NODE_ALIVE_WINDOW_SECONDS = 120;
-    private const NODE_ALIVE_REQUIRED_WINDOWS = 3;
-    private const NODE_ALIVE_STATE_TTL = 900;
+    private const NODE_ALIVE_REQUIRED_SECONDS = 300;
+    private const NODE_ALIVE_MAX_GAP = 120;
     private const NODE_ALIVE_RESET_COOLDOWN = 86400;
     private const PULL_FREQUENCY_BLOCK_SECONDS = 300;
     private const PULL_FREQUENCY_MAX_BLOCK_SECONDS = 86400;
@@ -189,12 +189,15 @@ class SubscriptionRuleService
             return $frequencyResponse;
         }
 
-        $ipResponse = $this->guardIpSpread($request, $user);
+        // Both IP rules use the same request-scoped snapshot even if a heartbeat expires mid-request.
+        $reportedIps = $this->firstEnabledRule(['ip_spread', 'ip_multi_user'])
+            ? (new NodeExitIpService())->reportedIpSet() : [];
+        $ipResponse = $this->guardIpSpread($request, $user, $reportedIps);
         if ($ipResponse) {
             return $ipResponse;
         }
 
-        $ipMultiUserResponse = $this->guardIpMultiUser($request, $user);
+        $ipMultiUserResponse = $this->guardIpMultiUser($request, $user, $reportedIps);
         if ($ipMultiUserResponse) {
             return $ipMultiUserResponse;
         }
@@ -243,25 +246,13 @@ class SubscriptionRuleService
             ? $evidence['ip_count']
             : (int)$aliveIpCount;
         $limit = max(1, (int)($rule->condition_value ?? self::NODE_ALIVE_AI_REVIEW_LIMIT));
-        if ($aliveIpCount <= $limit) {
-            return null;
-        }
-
-        // A mobile carrier can assign a different public address to each UDP flow.
-        // Treat a small number of broad network groups as address churn, not devices.
-        if ($evidence['network_group_count'] < self::NODE_ALIVE_MIN_NETWORK_GROUPS) {
-            return null;
-        }
-
+        $overLimit = $aliveIpCount > $limit && $evidence['network_group_count'] >= self::NODE_ALIVE_MIN_NETWORK_GROUPS;
         $state = $this->advanceNodeAliveState(
             (int)$rule->id,
             (int)$userId,
-            $evidence['network_groups']
+            $overLimit ? $evidence['network_groups'] : []
         );
-        if (
-            $state['consecutive_windows'] < self::NODE_ALIVE_REQUIRED_WINDOWS
-            || $state['stable_network_group_count'] < self::NODE_ALIVE_MIN_NETWORK_GROUPS
-        ) {
+        if (!$state || $state['duration_seconds'] < self::NODE_ALIVE_REQUIRED_SECONDS) {
             return null;
         }
 
@@ -441,7 +432,7 @@ class SubscriptionRuleService
         ]);
     }
 
-    private function guardIpSpread(Request $request, User $user)
+    private function guardIpSpread(Request $request, User $user, ?array $reportedIps = null)
     {
         $rule = $this->firstEnabledRule(['ip_spread']);
         if (!$rule) {
@@ -450,29 +441,26 @@ class SubscriptionRuleService
 
         $limit = (int)($rule->condition_value ?: 8);
         $key = 'SUB_RULE_IP_SPREAD_' . $user->id . '_' . $user->token;
-        $ips = Cache::get($key, []);
-        if (!is_array($ips)) {
-            $ips = [];
-        }
-
-        $now = time();
-        foreach ($ips as $address => $lastSeen) {
-            if (!is_numeric($lastSeen) || $lastSeen <= $now - 600 || $lastSeen > $now) unset($ips[$address]);
-        }
+        $exits = new NodeExitIpService();
+        $reportedIps ??= $exits->reportedIpSet();
         $ip = $this->clientIp($request);
-        if ($ip) {
-            $ips[$ip] = $now;
+        $isExit = $exits->isNodeExitIp($ip, $reportedIps);
+        $count = $this->updateIpWindow($key, $isExit ? null : $ip, $reportedIps);
+        if ($isExit) {
+            return null;
         }
-        Cache::put($key, $ips, 600);
+        if ($count === null) {
+            return $this->ipWindowBusy($rule);
+        }
 
-        if (count($ips) > $limit) {
+        if ($count > $limit) {
             return $this->applyAction($rule, $request, $user, 'ip_spread');
         }
 
         return null;
     }
 
-    private function guardIpMultiUser(Request $request, User $user)
+    private function guardIpMultiUser(Request $request, User $user, array $reportedIps)
     {
         $rule = $this->firstEnabledRule(['ip_multi_user']);
         if (!$rule) {
@@ -484,49 +472,100 @@ class SubscriptionRuleService
             return null;
         }
 
-        if ((new NodeExitIpService())->isNodeExitIp($ip)) {
-            $this->logNodeExitBypass($rule, $request, $user, $ip);
+        if ((new NodeExitIpService())->isNodeExitIp($ip, $reportedIps)) {
+            $request->attributes->set('subscription_exit_rule', $rule);
             return null;
         }
 
         $limit = (int)($rule->condition_value ?: 6);
         $key = 'SUB_RULE_IP_USERS_' . md5($ip);
-        $users = Cache::get($key, []);
-        if (!is_array($users)) {
-            $users = [];
+        $count = $this->updateIpWindow($key, $user->id);
+        if ($count === null) {
+            return $this->ipWindowBusy($rule);
         }
 
-        $now = time();
-        foreach ($users as $userId => $lastSeen) {
-            if ($lastSeen < $now - 600) {
-                unset($users[$userId]);
-            }
-        }
-        $users[$user->id] = $now;
-        Cache::put($key, $users, 600);
-
-        if (count($users) > $limit) {
+        if ($count > $limit) {
             return $this->applyAction($rule, $request, $user, 'ip_multi_user', $ip);
         }
 
         return null;
     }
 
-    private function logNodeExitBypass(SubscriptionRule $rule, Request $request, User $user, $ip)
+    // Serialize only the rolling-window update. Never hold this lock during AI or reset work.
+    private function updateIpWindow(string $key, $member, ?array $reportedIps = null): ?int
     {
-        $key = 'SUB_RULE_NODE_EXIT_BYPASS_' . $rule->id . '_' . $user->id . '_' . md5((string)$ip);
-        if (!Cache::add($key, time(), 120)) {
-            return;
+        $lock = Cache::lock('SUB_RULE_WINDOW_LOCK_' . hash('sha256', $key), 5);
+        try {
+            return $lock->betweenBlockedAttemptsSleepFor(10)->block(1, function () use ($key, $member, $reportedIps) {
+                $members = Cache::get($key, []);
+                if (!is_array($members)) {
+                    $members = [];
+                }
+                $now = time();
+                $previousCount = count($members);
+                $exits = $reportedIps === null ? null : new NodeExitIpService();
+                foreach ($members as $id => $lastSeen) {
+                    if (!is_numeric($lastSeen) || $lastSeen <= $now - 600 || $lastSeen > $now
+                        || ($exits && $exits->isNodeExitIp($id, $reportedIps))) {
+                        unset($members[$id]);
+                    }
+                }
+                if ($member !== null && $member !== '') {
+                    $members[$member] = $now;
+                } elseif (count($members) === $previousCount) {
+                    return $previousCount;
+                }
+                return Cache::put($key, $members, 600) ? count($members) : null;
+            });
+        } catch (\Illuminate\Contracts\Cache\LockTimeoutException $e) {
+            return null;
         }
+    }
 
-        $log = $this->logHit($rule, $request, $user, 'node_exit_ip_bypass', $ip);
-        if ($log) {
-            $log->action = 'audit';
-            $log->ai_decision = 'allow';
-            $log->ai_score = 0;
-            $log->ai_reason = '节点出口IP放行，跳过同IP多用户规则';
-            $log->save();
+    private function ipWindowBusy(SubscriptionRule $rule)
+    {
+        if ($this->normalizeAction($rule->action) === 'audit') {
+            return null;
         }
+        return response('订阅检查繁忙，请稍后重试', 503, [
+            'Content-Type' => 'text/plain; charset=UTF-8',
+            'Cache-Control' => 'no-store',
+            'Retry-After' => '1',
+        ]);
+    }
+
+    public function recordNodeExitResult(Request $request, User $user, $response): void
+    {
+        $rule = $request->attributes->get('subscription_exit_rule');
+        if (!$rule instanceof SubscriptionRule) return;
+        $request->attributes->remove('subscription_exit_rule');
+
+        try {
+            // Only deduplicate identical outcomes: a retry can succeed after a denial.
+            $result = $this->nodeExitResult($request, $response);
+            $key = 'SUB_RULE_NODE_EXIT_BYPASS_' . $rule->id . '_' . $user->id . '_'
+                . md5((string)$this->clientIp($request)) . '_' . $result;
+            if (Cache::add($key, time(), 120)) {
+                $this->logHit($rule, $request, $user, SubscriptionRuleLog::NODE_EXIT_BYPASS, $result, 'audit');
+            }
+        } catch (Throwable $e) {
+            // A failed audit must never change a subscription response or mask its exception.
+        }
+    }
+
+    private function nodeExitResult(Request $request, $response): string
+    {
+        if ($response instanceof Response && $response->getStatusCode() !== 200) {
+            return 'exit:http:' . $response->getStatusCode();
+        }
+        if ($response === null) return 'exit:unknown';
+        if (!$request->isMethod('GET')) return 'exit:probe';
+        $context = $request->attributes->get('subscription_response_audit');
+        if (!isset($context['eligible_nodes'])) return 'exit:unknown';
+        if (!$context['eligible_nodes']) return 'exit:no_nodes';
+        $body = $response instanceof Response ? $response->getContent() : $response;
+        if (!is_string($body)) return 'exit:unknown';
+        return $body === '' ? 'exit:empty' : 'exit:generated';
     }
 
     private function guardRequestContext(Request $request, User $user)
@@ -690,17 +729,14 @@ class SubscriptionRuleService
 
     private function applyAction(SubscriptionRule $rule, Request $request, User $user, $reason, $matchedValue = '')
     {
-        $log = $this->logHit($rule, $request, $user, $reason, $matchedValue);
-        $action = $rule->action;
-        $action = $this->normalizeAction($action);
-
-        if ($action === 'ai_review' || ($action === 'no_nodes' && $this->shouldAiReviewAmbiguousRequest($rule, $request))) {
-            return $this->applyAiReviewAction($log, $rule, $request, $user, $reason, $matchedValue);
-        }
+        $action = $this->normalizeAction($rule->action);
+        $log = $this->logHit($rule, $request, $user, $reason, $matchedValue, $action);
 
         switch ($action) {
+            case 'ai_review':
+                return $this->applyAiReviewAction($log, $rule, $request, $user, $reason, $matchedValue);
             case 'reset_subscribe':
-                $this->resetUserSecret($user);
+                $this->resetAndRecord($user, $log);
                 return $this->deniedResponse();
 
             case 'no_nodes':
@@ -726,19 +762,20 @@ class SubscriptionRuleService
         $log = $this->logHit($rule, $request, $user, $reason, $matchedValue, $action);
 
         if ($action === 'ai_review') {
-            $decision = (new AiRiskService())->reviewSubscriptionRequest($request, $user, $rule, $reason, $matchedValue);
+            $decision = app(AiRiskService::class)->reviewSubscriptionRequest($request, $user, $rule, $reason, $matchedValue);
             $this->updateAiDecisionLog($log, $decision);
             if (($decision['decision'] ?? '') === 'pending') {
                 Cache::put('SUB_RULE_NODE_ALIVE_' . $rule->id . '_' . $user->id . '_' . SubscriptionRule::policyRevision(), time(), 5);
             }
-            if (!empty($decision['block'])) {
-                $this->resetNodeAliveSecret($user);
+            if (($decision['decision'] ?? '') === 'block' && !empty($decision['block'])
+                && ($decision['risk_score'] ?? 0) >= 90) {
+                $this->resetNodeAliveSecret($user, $log);
             }
             return null;
         }
 
         if ($action === 'reset_subscribe') {
-            $this->resetNodeAliveSecret($user);
+            $this->resetNodeAliveSecret($user, $log);
         }
         if ($action === 'no_nodes') {
             Cache::put('SUB_RULE_NODE_DENY_' . self::pullFrequencyTokenHash($user->token), [
@@ -760,34 +797,9 @@ class SubscriptionRuleService
         return $action;
     }
 
-    private function shouldAiReviewAmbiguousRequest(SubscriptionRule $rule, Request $request)
-    {
-        $type = (string)$rule->type;
-        $flagClient = $this->detectClient((string)$request->input('flag', ''));
-
-        if (in_array($type, ['header_browser_context', 'ua_browser', 'ua_social'], true) && $flagClient) {
-            return true;
-        }
-
-        if ($type === 'flag_ua_mismatch') {
-            return true;
-        }
-
-        return false;
-    }
-
     private function applyAiReviewAction($log, SubscriptionRule $rule, Request $request, User $user, $reason, $matchedValue = '')
     {
-        if ($log) {
-            try {
-                $log->action = 'ai_review';
-                $log->save();
-            } catch (Throwable $exception) {
-                // Keep the request path alive even if the audit record cannot be adjusted.
-            }
-        }
-
-        $decision = (new AiRiskService())->reviewSubscriptionRequest($request, $user, $rule, $reason, $matchedValue);
+        $decision = app(AiRiskService::class)->reviewSubscriptionRequest($request, $user, $rule, $reason, $matchedValue);
         $this->updateAiDecisionLog($log, $decision);
         if (($decision['decision'] ?? '') === 'pending') {
             return response('订阅安全审核暂未完成，请稍后更新订阅', 503, [
@@ -804,9 +816,7 @@ class SubscriptionRuleService
 
     private function resetUserSecret(User $user)
     {
-        $user->uuid = Helper::guid(true);
-        $user->token = Helper::guid();
-        return (bool)$user->save();
+        return Hy2Online::resetCredentials($user);
     }
 
     private function buildNodeAliveEvidence(array $aliveData)
@@ -860,63 +870,46 @@ class SubscriptionRuleService
     private function advanceNodeAliveState($ruleId, $userId, array $networkGroups, $now = null)
     {
         $now = $now === null ? time() : (int)$now;
-        $bucket = (int)floor($now / self::NODE_ALIVE_WINDOW_SECONDS);
         $key = $this->nodeAliveStateKey($ruleId, $userId);
-        $state = Cache::get($key, []);
-        $buckets = isset($state['buckets']) && is_array($state['buckets'])
-            ? $state['buckets']
-            : [];
+        $groups = array_unique($networkGroups);
+        $overLimit = count($groups) >= self::NODE_ALIVE_MIN_NETWORK_GROUPS;
+        if (!$overLimit && !Cache::has($key)) return null;
 
-        $bucketKey = (string)$bucket;
-        $currentGroups = isset($buckets[$bucketKey]) && is_array($buckets[$bucketKey])
-            ? $buckets[$bucketKey]
-            : [];
-        $buckets[$bucketKey] = array_values(array_unique(array_merge(
-            $currentGroups,
-            array_values(array_filter($networkGroups, 'is_string'))
-        )));
+        try {
+            return Cache::lock($key . ':lock', 3)->block(1, function () use ($key, $now, $groups, $overLimit) {
+                if (!$overLimit) {
+                    Cache::forget($key);
+                    return null;
+                }
+                $state = Cache::get($key, []);
+                $last = (int)($state['last_seen'] ?? 0);
+                if ($last > $now || $now - $last > self::NODE_ALIVE_MAX_GAP) $state = [];
 
-        foreach (array_keys($buckets) as $existingBucket) {
-            if ((int)$existingBucket < $bucket - (self::NODE_ALIVE_REQUIRED_WINDOWS - 1)) {
-                unset($buckets[$existingBucket]);
-            }
+                // Keep start times only for groups present on every intervening report.
+                // The third oldest group determines when all three have lasted five minutes.
+                $since = [];
+                foreach ($groups as $group) {
+                    $since[$group] = $state['since'][$group] ?? $now;
+                }
+                asort($since, SORT_NUMERIC);
+                $started = array_values($since)[self::NODE_ALIVE_MIN_NETWORK_GROUPS - 1];
+                $stable = array_filter($since, static fn ($at) => $now - $at >= self::NODE_ALIVE_REQUIRED_SECONDS);
+                Cache::put($key, ['last_seen' => $now, 'since' => $since], self::NODE_ALIVE_MAX_GAP + 1);
+                return [
+                    'duration_seconds' => $now - $started,
+                    'stable_network_groups' => array_keys($stable),
+                    'stable_network_group_count' => count($stable),
+                ];
+            });
+        } catch (\Illuminate\Contracts\Cache\LockTimeoutException $e) {
+            Cache::forget($key);
+            return null;
         }
-
-        $windowGroups = [];
-        for ($offset = 0; $offset < self::NODE_ALIVE_REQUIRED_WINDOWS; $offset++) {
-            $candidate = (string)($bucket - $offset);
-            if (!isset($buckets[$candidate])) {
-                break;
-            }
-            $windowGroups[] = $buckets[$candidate];
-        }
-
-        $consecutiveWindows = count($windowGroups);
-        $stableGroups = [];
-        if (!empty($windowGroups)) {
-            $stableGroups = array_shift($windowGroups);
-            foreach ($windowGroups as $groups) {
-                $stableGroups = array_values(array_intersect($stableGroups, $groups));
-            }
-        }
-
-        $state = [
-            'buckets' => $buckets,
-            'consecutive_windows' => $consecutiveWindows,
-            'stable_network_groups' => array_values(array_unique($stableGroups))
-        ];
-        Cache::put($key, $state, self::NODE_ALIVE_STATE_TTL);
-
-        return [
-            'consecutive_windows' => $state['consecutive_windows'],
-            'stable_network_groups' => $state['stable_network_groups'],
-            'stable_network_group_count' => count($state['stable_network_groups'])
-        ];
     }
 
     private function nodeAliveStateKey($ruleId, $userId)
     {
-        return 'SUB_RULE_NODE_ALIVE_STATE_' . (int)$ruleId . '_' . (int)$userId . '_' . SubscriptionRule::policyRevision();
+        return 'SUB_RULE_NODE_ALIVE_V2_' . (int)$ruleId . '_' . (int)$userId . '_' . SubscriptionRule::policyRevision();
     }
 
     private function nodeAliveResetCooldownKey($userId)
@@ -938,15 +931,27 @@ class SubscriptionRuleService
         );
     }
 
-    private function resetNodeAliveSecret(User $user)
+    private function resetAndRecord(User $user, ?SubscriptionRuleLog $log): bool
+    {
+        $done = false;
+        try {
+            $done = $this->resetUserSecret($user);
+            return $done;
+        } finally {
+            $log?->recordResetResult($done ? 'ok' : 'failed');
+        }
+    }
+
+    private function resetNodeAliveSecret(User $user, ?SubscriptionRuleLog $log = null)
     {
         $key = $this->nodeAliveResetCooldownKey($user->id);
         if (!$this->acquireNodeAliveResetCooldown($user->id)) {
+            $log?->recordResetResult('cooldown');
             return false;
         }
 
         try {
-            if (!$this->resetUserSecret($user)) {
+            if (!$this->resetAndRecord($user, $log)) {
                 Cache::forget($key);
                 return false;
             }
@@ -974,11 +979,11 @@ class SubscriptionRuleService
         }
         $samples = array_slice($evidence['network_groups'] ?? [], 0, 5);
         return substr(sprintf(
-            'alive_ip=%d network_groups=%d stable_groups=%d windows=%d limit=%d action=%s node=%s%s sample_groups=%s',
+            'alive_ip=%d network_groups=%d stable_groups=%d duration_seconds=%d limit=%d action=%s node=%s%s sample_groups=%s',
             (int)$aliveIpCount,
             (int)($evidence['network_group_count'] ?? 0),
             (int)($state['stable_network_group_count'] ?? 0),
-            (int)($state['consecutive_windows'] ?? 0),
+            (int)($state['duration_seconds'] ?? 0),
             (int)$limit,
             (string)$action,
             $nodeType,
@@ -1088,8 +1093,16 @@ class SubscriptionRuleService
 
     private function flagUserAgentMismatch(Request $request)
     {
-        $flag = $this->detectClient((string)$request->input('flag', ''));
-        $ua = $this->detectClient((string)$request->header('User-Agent', ''));
+        $flagValue = (string)$request->input('flag', '');
+        $flag = $this->detectClient($flagValue);
+        $agent = trim((string)$request->header('User-Agent', ''));
+        $ua = $this->detectClient($agent);
+        // v2rayNG identifies the app first and can append its sing-box core version.
+        if ($ua === 'singbox' && strcasecmp(trim($flagValue), 'v2rayng') === 0
+            && preg_match('~^v2rayng(?:/|\s|$)~i', $agent)
+            && preg_match('~\bsing[- ]?box\b~i', $agent)) {
+            $ua = 'v2ray';
+        }
         if (!$flag || !$ua || $flag === $ua) {
             return null;
         }

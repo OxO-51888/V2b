@@ -3,7 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\Plan;
-use App\Utils\Helper;
+use App\Modules\Core\Hy2Online;
 use Illuminate\Console\Command;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -49,9 +49,9 @@ class ResetUser extends Command
         $users = User::all();
         foreach ($users as $user)
         {
-            $user->token = Helper::guid();
-            $user->uuid = Helper::guid(true);
-            $user->save();
+            if (!Hy2Online::resetCredentials($user)) {
+                throw new \RuntimeException('Subscription reset failed');
+            }
             $this->info("已重置用户{$user->email}的安全信息");
         }
     }

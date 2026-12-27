@@ -63,8 +63,9 @@ class AuthService
         ];
     }
 
-    public static function decryptAuthData($jwt)
+    public static function decryptAuthData($jwt, bool &$lookupFailed = false)
     {
+        $lookupFailed = false;
         if (!is_string($jwt) || strlen($jwt) > 4096 || !preg_match('/\A[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\z/D', $jwt)) return false;
         try {
             $data = (array)JWT::decode($jwt, new Key(config('app.key'), 'HS256'));
@@ -72,12 +73,18 @@ class AuthService
             $session = $data['session'] ?? null;
             if ((!is_int($id) && !is_string($id)) || !ctype_digit((string)$id) || (int)$id <= 0
                 || !is_string($session) || $session === '' || strlen($session) > 128) return false;
+        } catch (\Throwable $e) {
+            return false;
+        }
+        try {
             if (!self::checkSession($id, $session)) return false;
             // Cached identities must not outlive session revocation or role changes.
             $user = User::select(['id', 'email', 'is_admin', 'is_staff', 'banned'])->find($id);
             if (!$user || (int)$user->banned) return false;
             return $user->only(['id', 'email', 'is_admin', 'is_staff']);
         } catch (\Throwable $e) {
+            // Still fail closed, but never label an unavailable cache or DB as a revoked session.
+            $lookupFailed = true;
             return false;
         }
     }

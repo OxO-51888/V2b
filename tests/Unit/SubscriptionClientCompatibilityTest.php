@@ -52,6 +52,8 @@ final class SubscriptionClientCompatibilityTest extends TestCase
             'Shadowrocket/2.2.76' => 'shadowrocket', 'Stash/2.6.4' => 'stash',
             'Surge/5' => 'surge', 'Loon/3' => 'loon', 'Surfboard/2.35.2' => 'surfboard',
             'Mihomo/1.19.33' => 'meta', 'Clash/1.18' => 'clash', 'FlClash/0.8.98' => 'meta',
+            'Clash Party/1.8' => 'meta', 'Clash-Party/1.8' => 'meta', 'ClashParty/1.8' => 'meta',
+            'Clash PartyTools/1.0' => 'clash',
             'sing-box/1.10.7' => 'sing-box 1.10.7', 'SFA/1.12.0' => 'sing-box 1.12.0',
             'SFI/1.14.4' => 'sing-box 1.14.4',
         ];

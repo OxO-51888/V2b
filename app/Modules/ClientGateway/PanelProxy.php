@@ -29,12 +29,57 @@ class PanelProxy
 
     public function handle(Request $request, string $endpoint, array $panel): array
     {
+        return $this->forward($request, $endpoint, $panel, false);
+    }
+
+    public function heartbeatState(Request $request, array $panel, $sync): array
+    {
+        $authorization = $request->header('X-Panel-Authorization', '');
+        if (!is_string($authorization) || trim($authorization) === '') return ['clientStateStatus' => 401];
+        if (!is_array($sync) || ($sync['scope'] ?? null) !== 'full' || !self::validRevision($sync['rules'] ?? null)) {
+            return ['clientStateStatus' => 400];
+        }
+        // Construct a read-only request from scratch. Never forward the device
+        // bearer, heartbeat body, query string or a caller-selected path.
+        $read = Request::create('/', 'GET', ['scope' => 'full', 'rules' => $sync['rules']], [], [],
+            ['HTTP_X_PANEL_AUTHORIZATION' => $authorization]);
+        [$status, $state] = $this->forward($read, '/user/client/state', $panel, true);
+        if ($status === 403 && ($state->panelError ?? null) === 'PANEL_SESSION_EXPIRED') {
+            return ['clientStateStatus' => 403, 'clientStateError' => 'PANEL_SESSION_EXPIRED'];
+        }
+        if ($status !== 200) return ['clientStateStatus' => in_array($status, [401, 403], true) ? $status : 503];
+        if (!in_array($state->code ?? 200, [200, '200'], true) || ($state->data->schemaVersion ?? null) !== 1
+            || ($state->data->scope ?? null) !== 'full'
+            || strlen(json_encode($state, JSON_THROW_ON_ERROR, 64)) > 4 * 1024 * 1024 - 4096) {
+            return ['clientStateStatus' => 503];
+        }
+        return ['clientStateStatus' => 200, 'clientState' => $state];
+    }
+
+    private static function validRevision($value): bool
+    {
+        return is_string($value) && ($value === '1' || preg_match('/\A[a-f0-9]{64}\z/', $value));
+    }
+
+    private function forward(Request $request, string $endpoint, array $panel, bool $heartbeat): array
+    {
         if (!$this->allowed($request->method(), $endpoint)) $this->fail('PANEL_GATEWAY_ENDPOINT_DENIED', 403);
         $authorization = $request->header('X-Panel-Authorization', '');
         if (!is_string($authorization) || strlen($authorization) > 500 || preg_match('/[\x00-\x1f\x7f]/', $authorization)) $this->fail('PANEL_GATEWAY_BODY_INVALID');
         $query = [];
         if (in_array($endpoint, ['/user/order/detail', '/user/order/check'], true)) $query['trade_no'] = $this->trade($request->query('trade_no'));
-        if ($endpoint === '/user/ticket/fetch' && $request->query('id') !== null) $query['id'] = $this->integer($request->query('id'));
+        if ($endpoint === '/user/ticket/fetch') {
+            $summary = $request->query('summary');
+            $id = $request->query('id');
+            if ($summary !== null) {
+                if ($summary !== '1' || $id !== null) $this->fail('PANEL_GATEWAY_QUERY_INVALID');
+                $query['summary'] = '1';
+            } elseif ($id !== null) {
+                $query['id'] = $this->integer($id);
+            } else {
+                $query['revision'] = '1';
+            }
+        }
         if ($endpoint === '/user/client/state') {
             $scope = $request->query('scope', 'full');
             if (!is_string($scope) || !in_array($scope, ['full', 'account'], true)) $this->fail('PANEL_GATEWAY_QUERY_INVALID');
@@ -50,10 +95,29 @@ class PanelProxy
         // Business eligibility belongs to the authenticated panel controllers. Public
         // plan visibility is not purchase permission, and PaymentAttemptService
         // already validates ownership/status while safely switching payment methods.
-        return $this->send($request->method(), $endpoint, $panel, $authorization, $query, $payload, true);
+        [$status, $response] = $this->send($request->method(), $endpoint, $panel, $authorization, $query, $payload, $heartbeat);
+        // Only a successful authenticated state read can carry an optional
+        // policy. Keep the revision hint out of the signed panel request.
+        if ($endpoint === '/user/client/state' && $authorization !== '' && $status === 200
+            && in_array($response->code ?? 200, [200, '200'], true)
+            && ($response->data->schemaVersion ?? null) === 1
+            && ($response->data->scope ?? null) === $query['scope']
+            && is_object($response->data->subscribe ?? null)
+            && !isset($response->data->sectionErrors->subscribe)) {
+            $known = $request->query('rules');
+            if (self::validRevision($known)) {
+                try {
+                    $policy = SubscriptionRoutingPolicy::changedSince($known);
+                    if ($policy !== null) $response->data->subscribe->routingRules = $policy;
+                } catch (\Throwable $ignored) {
+                    // A broken template must never invalidate a login or subscription.
+                }
+            }
+        }
+        return [$status, $response];
     }
 
-    private function send(string $method, string $endpoint, array $panel, string $authorization, array $query = [], ?array $payload = null, bool $preserveObjects = false): array
+    private function send(string $method, string $endpoint, array $panel, string $authorization, array $query, ?array $payload, bool $heartbeat): array
     {
         $panelId = $panel['id'] ?? '';
         if (!isset(self::INTERNAL_PORTS[$panelId]) || $panelId !== config('panel_modules.gateway.panel_id')) {
@@ -76,18 +140,28 @@ class PanelProxy
             'X-Xiao-Client' => $sign['clientId'], 'X-Xiao-Version' => $sign['clientVersion'], 'X-Xiao-Timestamp' => $time,
             'X-Xiao-Nonce' => $nonce, 'X-Xiao-Sign' => hash_hmac('sha256', implode("\n", [$method, $path, $time, $nonce, $sign['clientId'], $sign['clientVersion']]), $sign['signSecret'])];
         if ($authorization !== '') $headers['Authorization'] = $authorization;
-        $options = ['headers' => $headers, 'query' => $query, 'connect_timeout' => 3, 'timeout' => 30,
+        $options = ['headers' => $headers, 'query' => $query, 'connect_timeout' => $heartbeat ? 1 : 3, 'timeout' => $heartbeat ? 3 : 30,
             'allow_redirects' => false, 'http_errors' => false, 'proxy' => ''];
         if ($payload !== null) $options['json'] = $payload;
         try { $response = $this->http->request($method, $base . $path, $options); }
         catch (\Throwable $e) { $this->fail('PANEL_GATEWAY_FAILED', 502); }
         if ($response->getStatusCode() >= 300 && $response->getStatusCode() < 400) $this->fail('PANEL_GATEWAY_INVALID_RESPONSE', 502);
         $raw = (string) $response->getBody();
-        try { $data = json_decode($raw, true, 512, JSON_THROW_ON_ERROR); }
-        catch (\JsonException $e) { $this->fail('PANEL_GATEWAY_INVALID_RESPONSE', 502); }
-        if (!is_array($data)) $this->fail('PANEL_GATEWAY_INVALID_RESPONSE', 502);
+        if ($heartbeat && strlen($raw) > 4 * 1024 * 1024) $this->fail('PANEL_GATEWAY_INVALID_RESPONSE', 502);
         // Retain object-vs-array JSON semantics for empty data objects.
-        return [$response->getStatusCode(), $preserveObjects ? json_decode($raw, false, 512, JSON_THROW_ON_ERROR) : $data];
+        try { $data = json_decode($raw, false, $heartbeat ? 64 : 512, JSON_THROW_ON_ERROR); }
+        catch (\JsonException $e) { $this->fail('PANEL_GATEWAY_INVALID_RESPONSE', 502); }
+        if (!is_object($data) && !is_array($data)) $this->fail('PANEL_GATEWAY_INVALID_RESPONSE', 502);
+        // Only the authenticated loopback middleware can signal a rejected account session.
+        // Keep permission errors, gateway/device failures and temporary outages separate.
+        if (is_object($data)) {
+            unset($data->panelError);
+            if ($authorization !== '' && $response->getStatusCode() === 403
+                && $response->getHeaderLine('X-Panel-Session') === 'expired') {
+                $data->panelError = 'PANEL_SESSION_EXPIRED';
+            }
+        }
+        return [$response->getStatusCode(), $data];
     }
 
     private function sanitize(string $endpoint, array $b): array

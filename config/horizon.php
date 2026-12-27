@@ -169,8 +169,9 @@ return [
     |
     */
 
-    'environments' => [
-        'local' => [
+    'environments' => array_fill_keys(
+        ['local', 'production'],
+        [
             'V2board' => [
                 'connection' => 'redis',
                 'queue' => [
@@ -193,5 +194,5 @@ return [
                 'balanceCooldown' => 3,
             ],
         ],
-    ],
+    ),
 ];

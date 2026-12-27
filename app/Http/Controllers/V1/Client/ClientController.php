@@ -17,12 +17,20 @@ class ClientController extends Controller
 {
     public function subscribe(Request $request)
     {
-        $ruleResponse = (new SubscriptionRuleService())->guardSubscribe($request, $request->user);
+        $rules = new SubscriptionRuleService();
+        try {
+            $ruleResponse = $rules->guardSubscribe($request, $request->user);
+            $response = $ruleResponse ?? $this->buildSubscribeResponse($request);
+        } finally {
+            // A worker can briefly retain the previous rule service during a rolling update.
+            if (method_exists($rules, 'recordNodeExitResult')) {
+                $rules->recordNodeExitResult($request, $request->user, $response ?? null);
+            }
+        }
         if ($ruleResponse) {
             return $ruleResponse;
         }
 
-        $response = $this->buildSubscribeResponse($request);
         \App\Modules\Security\SubscriptionResponseAudit::record($request, $request->user, $response);
         return $response;
     }
@@ -134,6 +142,7 @@ class ClientController extends Controller
         if (strpos($text, 'sagernet') !== false) return 'sagernet';
         if (strpos($text, 'nekobox') !== false || strpos($text, 'nekoray') !== false) return 'meta';
         if (strpos($text, 'flclash') !== false
+            || preg_match('/\bclash[ ._-]*party\b/', $text)
             || strpos($text, 'clashmeta') !== false
             || strpos($text, 'clash meta') !== false
             || strpos($text, 'clash.meta') !== false

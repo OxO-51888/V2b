@@ -139,7 +139,7 @@ class Gateway
                 if ($token !== '') $this->store->deleteSession(hash('sha256', $token));
                 return [200, ['ok' => true, 'message' => '已退出授权会话']];
             }
-            return [200, $this->heartbeat($token, $body)];
+            return [200, $this->heartbeat($token, $body, $request)];
         } catch (GatewayException $e) {
             return [$e->status, ['ok' => false, 'authorized' => false, 'code' => $e->errorCode, 'message' => $e->getMessage()]];
         }
@@ -212,9 +212,9 @@ class Gateway
         return [$session, $device, $panel];
     }
 
-    private function heartbeat(string $token, array $body): array
+    private function heartbeat(string $token, array $body, Request $request): array
     {
-        return $this->store->transaction(function () use ($token, $body) {
+        [$data, $panel] = $this->store->transaction(function () use ($token, $body) {
             [$session, $device, $panel] = $this->authorized($token);
             $name = $this->text($body['clientName'] ?? $body['name'] ?? $device['clientName'], 120);
             $runtime = $this->text($body['runtimeName'] ?? $body['appName'] ?? $body['productName'] ?? $device['runtimeName'], 120);
@@ -226,9 +226,19 @@ class Gateway
             $session['expiresAt'] = Crypto::now($this->ttl());
             $this->store->put('sessions', $session['tokenHash'], $session);
             $this->store->put('devices', $device['deviceId'], $device);
-            return ['ok' => true, 'authorized' => true, 'data' => ['expiresAt' => $session['expiresAt'],
-                'serverTime' => Crypto::now(), 'heartbeatAfter' => $this->heartbeatAfter()]];
+            return [['expiresAt' => $session['expiresAt'], 'serverTime' => Crypto::now(),
+                'heartbeatAfter' => $this->heartbeatAfter()], $panel];
         });
+        // Release the device/session locks before reading the panel. A failed
+        // optional read must never invalidate a successful device renewal.
+        if (array_key_exists('sync', $body)) {
+            try {
+                $data += $this->proxy->heartbeatState($request, $panel, $body['sync']);
+            } catch (\Throwable $ignored) {
+                $data['clientStateStatus'] = 503;
+            }
+        }
+        return ['ok' => true, 'authorized' => true, 'data' => $data];
     }
 
     private function checkNames(array $panel, string $name, string $runtime): void

@@ -21,6 +21,8 @@ class Admin
 
         $user = AuthService::decryptAuthData($authorization);
         if (!$user || !$user['is_admin']) abort(403, '未登录或登陆已过期');
+        // Horizon must not infer admin access from client-supplied request input.
+        $request->attributes->set(self::class, true);
         $request->merge([
             'user' => $user
         ]);

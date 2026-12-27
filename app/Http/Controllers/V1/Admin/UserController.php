@@ -27,10 +27,8 @@ class UserController extends Controller
     {
         $user = User::find($request->input('id'));
         if (!$user) abort(500, '用户不存在');
-        $user->token = Helper::guid();
-        $user->uuid = Helper::guid(true);
         return response([
-            'data' => $user->save()
+            'data' => \App\Modules\Core\Hy2Online::resetCredentials($user)
         ]);
     }
 

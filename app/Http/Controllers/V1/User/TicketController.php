@@ -31,12 +31,35 @@ class TicketController extends Controller
             return response(['data' => $ticket]);
 
         }
-        $ticket = Ticket::where('user_id', $userId)
-            ->orderBy('created_at', 'DESC')
-            ->get();
-        return response([
-            'data' => $ticket
-        ]);
+        $query = Ticket::where('user_id', $userId)->orderBy('created_at', 'DESC');
+        $summary = $request->query('summary') === '1';
+        if (!$summary && $request->query('revision') !== '1') {
+            return response(['data' => $query->get()]);
+        }
+
+        // Use the same snapshot for the revision and the response. Polls skip
+        // model hydration, ticket text and message queries, even for long histories.
+        $rows = $summary
+            ? $query->toBase()->get(['id', 'status', 'reply_status', 'updated_at', 'created_at'])
+            : $query->get();
+        $versions = [];
+        $open = [];
+        foreach ($rows as $item) {
+            $id = (int)$item->id;
+            $status = (int)$item->status;
+            $reply = (int)$item->reply_status;
+            $updated = (int)$item->updated_at;
+            $created = (int)$item->created_at;
+            $versions[$id] = [$status, $reply, $updated, $created];
+            if ($summary && $status === 0) {
+                $open[] = ['id' => $id, 'status' => $status, 'reply_status' => $reply,
+                    'updated_at' => $updated, 'created_at' => $created];
+            }
+        }
+        ksort($versions, SORT_NUMERIC);
+        $revision = hash('sha256', json_encode($versions, JSON_THROW_ON_ERROR));
+        if ($summary) return response(['data' => $open, 'summary' => true, 'revision' => $revision]);
+        return response(['data' => $rows, 'revision' => $revision]);
     }
 
     public function save(TicketSave $request)

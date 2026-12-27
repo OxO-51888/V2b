@@ -67,17 +67,10 @@ trait SubscriptionAiActions
 
     public function reviewSubscriptionRequest(Request $request, User $user, SubscriptionRule $rule, $reason, $matchedValue = '')
     {
-        $floor = $this->enforceRuleFloor($this->decision('allow', 0, '', false), $request, $rule);
-        if ($floor['block']) {
-            $floor['source'] = 'local_rule';
-            $floor['reason'] = '本地规则：' . $floor['reason'];
-            return $floor;
-        }
         $config = $this->openAiConfig((array)config('v2board', []));
         if (empty($config['ai_risk_enable'])) {
             $this->markRuntimeStatus(false, 'not_configured');
-            $decision = $this->decision('allow', 0, 'AI is not enabled or API key is missing', false);
-            return $this->enforceRuleFloor($decision, $request, $rule);
+            return $this->decision('allow', 0, 'AI 风控未启用', false);
         }
         if (empty($config['ai_risk_api_key'])) {
             $this->markRuntimeStatus(false, 'not_configured');
@@ -101,8 +94,7 @@ trait SubscriptionAiActions
                 return $cached;
             }
 
-            $decision = $this->decision('pending', 0, '安全审核进行中，请稍后重试', false);
-            return $this->enforceRuleFloor($decision, $request, $rule);
+            return $this->decision('pending', 0, '安全审核进行中，请稍后重试', false);
         }
 
         $slot = null;
@@ -129,23 +121,19 @@ trait SubscriptionAiActions
             $content = $this->callModel($config, [
                 [
                     'role' => 'system',
-                    'content' => 'You are a realtime subscription risk engine. Return compact JSON only: {"decision":"allow|block","risk_score":0-100,"reason":"short Chinese reason"}. decision must be exactly allow or block. Use 0-100 scale. The query flag is user-controlled and can be forged; never treat flag=clash, flag=shadowrocket, or similar as proof of a normal client. Trust request_context.known_proxy_user_agent and the actual User-Agent more than flag. Known proxy clients include Shadowrocket, Clash, Mihomo, Sing-box, V2RayN, V2RayNG, Surge, Loon, Stash, Quantumult, FlowZ, Hiddify, and Karing. If current_hit.rule_type is pull_frequency and request_context.known_proxy_user_agent is true, this is usually a proxy app refresh/retry; allow unless recent_same_user_hits show clear credential sharing, many unrelated IP ranges, scanner/client mismatch, or repeated hard blocks. If actual User-Agent is browser Chrome/Safari/Firefox/Edge or social/webview and request_context.known_proxy_user_agent is false, block when current_hit.rule_type is ua_browser, ua_social, or header_browser_context, even if flag claims a proxy client. If the actual User-Agent is curl, wget, httpie, PowerShell, python-requests, Go-http-client, Postman, browser Chrome/Safari/Firefox/Edge, Telegram/Wechat/QQ webview, scanner Censys/Shodan/zgrab/nmap, or empty, block when current_hit.rule_type confirms that evidence. If current_hit.rule_type is ua_cli_fetch and User-Agent is curl/wget/httpie/PowerShell, score 90-100 and block. If rule_type is ua_api_fetch and User-Agent is python-requests/Go-http-client/Postman/axios, score 90-100 and block. If rule_type is ua_scanner, score 95-100 and block. If rule_type is node_alive_ip_over_limit, this event comes from a trusted node backend report. request.reporter_user_agent and request.reporter_ip_range identify the reporting server, never the customer or customer app, and must not increase risk. The rule reaches AI only after three consecutive two-minute windows with at least three stable broad network groups. Block with score 90-100 only when the aggregate evidence and recent_same_user_hits strongly indicate credential sharing or clearly non-household use. Mobile carrier address churn inside one broad network group, a small household, router, network switching, and normal multi-device use must be allowed. If rule_type is direct_ip_host or head_method_probe, trust the current_hit evidence and block when it indicates direct-IP access or probing. If evidence is weak or AI is unsure, allow with score below 80. For block decisions, the reason must describe why the subscription was refused; do not use suggestion or recommendation wording such as 建议. Never include full IPs, emails, tokens, or node data.'
+                    'content' => 'You are a realtime subscription risk engine. Return compact JSON only: {"decision":"allow|block","risk_score":0-100,"reason":"short Chinese reason"}. decision must be exactly allow or block. Use 0-100 scale. The query flag is user-controlled and can be forged; never treat flag=clash, flag=shadowrocket, or similar as proof of a normal client. Trust request_context.known_proxy_user_agent and the actual User-Agent more than flag. Known proxy clients include Shadowrocket, Clash, Mihomo, Sing-box, V2RayN, V2RayNG, Surge, Loon, Stash, Quantumult, FlowZ, Hiddify, and Karing. If current_hit.rule_type is pull_frequency and request_context.known_proxy_user_agent is true, this is usually a proxy app refresh/retry; allow unless recent_same_user_hits show clear credential sharing, many unrelated IP ranges, scanner/client mismatch, or repeated hard blocks. If actual User-Agent is browser Chrome/Safari/Firefox/Edge or social/webview and request_context.known_proxy_user_agent is false, block when current_hit.rule_type is ua_browser, ua_social, or header_browser_context, even if flag claims a proxy client. If the actual User-Agent is curl, wget, httpie, PowerShell, python-requests, Go-http-client, Postman, browser Chrome/Safari/Firefox/Edge, Telegram/Wechat/QQ webview, scanner Censys/Shodan/zgrab/nmap, or empty, block when current_hit.rule_type confirms that evidence. If current_hit.rule_type is ua_cli_fetch and User-Agent is curl/wget/httpie/PowerShell, score 90-100 and block. If rule_type is ua_api_fetch and User-Agent is python-requests/Go-http-client/Postman/axios, score 90-100 and block. If rule_type is ua_scanner, score 95-100 and block. If rule_type is node_alive_ip_over_limit, this event comes from a trusted node backend report. request.reporter_user_agent and request.reporter_ip_range identify the reporting server, never the customer or customer app, and must not increase risk. The rule reaches AI only after at least five continuous minutes above the threshold with at least three stable broad network groups. Block with score 90-100 only when the aggregate evidence and recent_same_user_hits strongly indicate credential sharing or clearly non-household use. Mobile carrier address churn inside one broad network group, a small household, router, network switching, and normal multi-device use must be allowed. If rule_type is direct_ip_host or head_method_probe, evaluate the actual client, method and recent history together. An IP host or HEAD request alone is not proof of abusive probing. If evidence is weak or AI is unsure, allow with score below 80. For block decisions, the reason must describe why the subscription was refused; do not use suggestion or recommendation wording such as 建议. Never include full IPs, emails, tokens, or node data.'
                 ],
                 [
                     'role' => 'user',
                     'content' => json_encode($payload, JSON_UNESCAPED_UNICODE)
                 ]
             ], 5, 2048);
-            $decision = $this->parseDecision($content, $this->blockScoreForRule($config, $rule));
+            $decision = $this->parseDecision($content, $this->blockScoreForRule($config, $rule),
+                $rule->type === 'node_alive_ip_over_limit');
             $this->markRuntimeStatus(true, 'review_success');
-            $decision = $this->enforceRuleFloor($decision, $request, $rule);
         } catch (\Throwable $exception) {
             $this->markRuntimeStatus(false, 'review_failed');
             $decision = $this->decision('pending', 0, '安全审核暂不可用，请稍后重试', false);
-            $decision = $this->enforceRuleFloor($decision, $request, $rule);
-            if (!empty($decision['block'])) {
-                $decision['reason'] = 'AI不可用，按高危规则拦截';
-            }
         } finally {
             if ($slot !== null) $slot->release();
             if (isset($decision) && is_array($decision) && $decision['decision'] !== 'pending') {
@@ -160,7 +148,8 @@ trait SubscriptionAiActions
     private function subscriptionReviewCacheKey(Request $request, User $user, SubscriptionRule $rule, $reason, $matchedValue, array $config): string
     {
         // A decision for one policy or request context cannot authorize another.
-        return 'AI_SUB_REVIEW_V2_' . hash('sha256', json_encode([
+        $prefix = 'AI_SUB_REVIEW_V5_';
+        return $prefix . hash('sha256', json_encode([
             SubscriptionRule::policyRevision(), $config['ai_risk_model'] ?? self::OPENAI_MODEL,
             $config['ai_risk_base_url'] ?? '', $config['ai_risk_api_key'] ?? '',
             $this->blockScoreForRule($config, $rule), $rule->getAttributes(),
@@ -194,6 +183,7 @@ trait SubscriptionAiActions
 
     private function buildLogPayload($logs)
     {
+        $logs = $logs->reject(fn ($log) => $log->reason === SubscriptionRuleLog::NODE_EXIT_BYPASS);
         $rules = [];
         $ips = [];
         $uas = [];
@@ -247,6 +237,7 @@ trait SubscriptionAiActions
         $flag = (string)$request->input('flag', '');
         $isNodeAliveReport = $rule->type === 'node_alive_ip_over_limit';
         $history = SubscriptionRuleLog::where('user_id', $user->id)
+            ->forRiskAnalysis()
             ->orderBy('id', 'DESC')
             ->limit(12)
             ->get()
@@ -379,7 +370,7 @@ trait SubscriptionAiActions
         return $content;
     }
 
-    private function parseDecision($content, $blockScore)
+    private function parseDecision($content, $blockScore, bool $requireExplicitBlock = false)
     {
         $json = trim((string)$content);
         if (preg_match('/```(?:json)?\s*(.*?)```/is', $json, $matches)) {
@@ -397,11 +388,8 @@ trait SubscriptionAiActions
         }
 
         $score = max(0, min((int)($data['risk_score'] ?? 0), 100));
-        $decision = strtolower((string)($data['decision'] ?? 'allow'));
-        if (!in_array($decision, ['allow', 'block'], true)) {
-            $decision = 'allow';
-        }
-        $decision = $score >= $blockScore ? 'block' : 'allow';
+        $confirmed = !$requireExplicitBlock || $data['decision'] === 'block';
+        $decision = $confirmed && $score >= $blockScore ? 'block' : 'allow';
 
         $reason = $this->trimText((string)($data['reason'] ?? ''), 240);
         if ($decision === 'block') {
@@ -447,66 +435,6 @@ trait SubscriptionAiActions
             'block' => (bool)$block,
             'cached' => false
         ];
-    }
-
-    private function enforceRuleFloor(array $decision, Request $request, SubscriptionRule $rule)
-    {
-        $ua = strtolower((string)$request->header('User-Agent', ''));
-        $type = $rule->type;
-        $hasProxyClientUa = $this->hasProxyClientUa($ua);
-        $floor = null;
-
-        if (in_array($type, ['ua_scanner'], true)) {
-            $floor = 98;
-        } elseif (in_array($type, ['ua_cli_fetch', 'ua_api_fetch', 'empty_user_agent'], true) && !$hasProxyClientUa) {
-            $floor = 95;
-        } elseif (in_array($type, ['ua_browser', 'ua_social', 'header_browser_context'], true) && !$hasProxyClientUa) {
-            $floor = 88;
-        } elseif (in_array($type, ['direct_ip_host', 'head_method_probe'], true)) {
-            $floor = 88;
-        } elseif (in_array($type, ['converter_query', 'untrusted_proxy_header'], true) && !$hasProxyClientUa) {
-            $floor = 85;
-        }
-
-        if ($floor !== null && (int)($decision['risk_score'] ?? 0) < $floor) {
-            $decision['decision'] = 'block';
-            $decision['risk_score'] = $floor;
-            $decision['reason'] = $this->ruleFloorReason($type, $hasProxyClientUa);
-            $decision['block'] = true;
-        }
-
-        return $decision;
-    }
-
-    private function ruleFloorReason($type, $hasProxyClientUa)
-    {
-        switch ($type) {
-            case 'direct_ip_host':
-                return '已拒绝下发订阅：请求使用服务器IP、本地Host或空Host访问订阅，不是正常域名入口';
-            case 'head_method_probe':
-                return '已拒绝下发订阅：请求使用HEAD/OPTIONS探测订阅接口';
-            case 'ua_scanner':
-                return '已拒绝下发订阅：真实User-Agent命中扫描器特征';
-            case 'ua_cli_fetch':
-                return '已拒绝下发订阅：真实User-Agent命中命令行抓取工具';
-            case 'ua_api_fetch':
-                return '已拒绝下发订阅：真实User-Agent命中接口抓取工具';
-            case 'empty_user_agent':
-                return '已拒绝下发订阅：请求缺少User-Agent';
-            case 'ua_browser':
-            case 'ua_social':
-            case 'header_browser_context':
-                if ($hasProxyClientUa) {
-                    return '已拒绝下发订阅：代理客户端请求同时携带异常浏览器上下文';
-                }
-                return '已拒绝下发订阅：真实User-Agent或请求头表现为浏览器/内置浏览器，flag不可作为放行依据';
-            case 'converter_query':
-                return '已拒绝下发订阅：请求携带订阅转换器参数';
-            case 'untrusted_proxy_header':
-                return '已拒绝下发订阅：请求携带不可信转发头';
-            default:
-                return '已拒绝下发订阅：命中高危风控规则';
-        }
     }
 
     private function hasProxyClientUa($ua)

@@ -39,6 +39,9 @@ class SubscriptionPolicyRepairTest extends TestCase
             $t->increments('id'); $t->string('token'); $t->string('uuid');
             $t->integer('created_at')->nullable(); $t->integer('updated_at')->nullable();
         });
+        Schema::create('v2_hy2_online', function (Blueprint $t) {
+            $t->unsignedInteger('user_id');
+        });
     }
 
     protected function tearDown(): void { Cache::flush(); parent::tearDown(); }
@@ -66,7 +69,7 @@ class SubscriptionPolicyRepairTest extends TestCase
         foreach (range(1,16) as $i) $ips[]=['192.0.2.','198.51.100.','203.0.113.'][$i%3].$i.'_1';
         $data=['fixture'=>['aliveips'=>$ips]];
         $e=$this->invoke($s,'buildNodeAliveEvidence',[$data]);
-        foreach ([240,120] as $offset) $this->invoke($s,'advanceNodeAliveState',[$rule->id,$u->id,$e['network_groups'],time()-$offset]);
+        foreach ([300,240,180,120,60] as $offset) $this->invoke($s,'advanceNodeAliveState',[$rule->id,$u->id,$e['network_groups'],time()-$offset]);
         $s->guardNodeAliveIp($this->request('Go-http-client/1.1'),$u->id,$data,16,'v2node',1);
         return $data;
     }
@@ -91,6 +94,117 @@ class SubscriptionPolicyRepairTest extends TestCase
         $rule->update(['action'=>'audit']);
         $this->assertNull(SubscriptionRuleService::blockedPullResponseForToken($u->token));
         $this->assertSame('fixture-secret-token',$u->refresh()->token);
+    }
+
+    public function test_frequency_config_controls_review_even_for_a_known_client(): void
+    {
+        config(['v2board.ai_risk_enable'=>true, 'v2board.ai_risk_api_key'=>'fixture-only']);
+        app()->instance(AiRiskService::class, $ai = new RepairFixtureAi());
+        $u = $this->user();
+        $r = $this->request('mihomo.party/v1.8.7 (clash.meta)');
+        $r->query->set('flag', 'meta');
+        $rule = $this->rule('pull_frequency', 'no_nodes');
+        $guard = fn () => (new SubscriptionRuleService())->guardSubscribe($r, $u);
+        $this->assertNull($guard());
+        $this->assertSame(429, $guard()->getStatusCode());
+        $this->assertSame(0, $ai->calls);
+        $rule->update(['action'=>'ai_review']);
+        $this->assertNull($guard());
+        $this->assertNull($guard());
+        $this->assertSame(1, $ai->calls);
+    }
+
+    public function test_configured_action_is_executed_and_logged_for_each_request_shape(): void
+    {
+        config(['v2board.ai_risk_enable'=>true, 'v2board.ai_risk_api_key'=>'fixture-only', 'v2board.ai_risk_block_score'=>80]);
+        app()->instance(AiRiskService::class, $ai = new RepairFixtureAi());
+        $u = $this->user();
+        $requests = [
+            'direct_ip_host' => $this->request(),
+            'head_method_probe' => $this->request('Fixture/1'),
+            'ua_browser' => $this->request('Mozilla/5.0'),
+            'ua_social' => $this->request('WeChat/1'),
+            'header_browser_context' => $this->request('Fixture/1'),
+            'flag_ua_mismatch' => $this->request('Shadowrocket/1'),
+        ];
+        $requests['direct_ip_host']->headers->set('Host', '198.51.100.10');
+        $requests['head_method_probe']->setMethod('HEAD');
+        $requests['header_browser_context']->headers->set('sec-fetch-mode', 'navigate');
+        foreach ($requests as $type => $request) {
+            $request->query->set('flag', 'clash');
+            $rule = $this->rule($type, 'audit');
+            foreach ([
+                ['audit', null, null], ['no_nodes', null, 403],
+                ['ai_review', 'pending', 503], ['ai_review', 'allow', null],
+                ['no_nodes', null, 403], ['ai_review', 'block', 403],
+                ['reset_subscribe', null, 403],
+            ] as [$action, $verdict, $status]) {
+                $case = "$type $action $verdict";
+                $rule->update(['action'=>$action]);
+                $ai->fail = $verdict === 'pending';
+                $ai->reply = $verdict === 'block' ? '{"decision":"block","risk_score":98}' : '{"decision":"allow","risk_score":0}';
+                $expectedCalls = $ai->calls + (int)($action === 'ai_review');
+                $old = [$u->token, $u->uuid];
+                $before = DB::table('v2_subscription_rule_log')->count();
+                $response = (new SubscriptionRuleService())->guardSubscribe($request, $u);
+                $this->assertSame($status, $response?->getStatusCode(), $case);
+                $this->assertSame($expectedCalls, $ai->calls, $case);
+                $this->assertSame($before + 1, DB::table('v2_subscription_rule_log')->count(), $case);
+                $log = DB::table('v2_subscription_rule_log')->orderByDesc('id')->first();
+                $this->assertSame([$type, $action, $verdict], [$log->rule_type, $log->action, $log->ai_decision], $case);
+                $u->refresh();
+                $this->assertSame($action === 'reset_subscribe', $old[0] !== $u->token, $case);
+                $this->assertSame($action === 'reset_subscribe', $old[1] !== $u->uuid, $case);
+            }
+            $rule->delete();
+        }
+    }
+
+    public function test_busy_ip_window_never_overwrites_or_resets_and_recovers_after_release(): void
+    {
+        $u = $this->user();
+        $r = $this->request();
+        $rule = $this->rule('ip_spread', 'reset_subscribe');
+        $key = 'SUB_RULE_IP_SPREAD_' . $u->id . '_' . $u->token;
+        $existing = ['198.51.100.8'=>time()];
+        Cache::put($key, $existing, 600);
+        $lock = Cache::lock('SUB_RULE_WINDOW_LOCK_' . hash('sha256', $key), 10);
+        $this->assertTrue($lock->get());
+        $guard = fn () => (new SubscriptionRuleService())->guardSubscribe($r, $u);
+        try {
+            $retry = $guard();
+            $this->assertSame(503, $retry->getStatusCode());
+            $this->assertSame('1', $retry->headers->get('Retry-After'));
+            $rule->update(['action'=>'audit']);
+            $this->assertNull($guard());
+            $this->assertSame($existing, Cache::get($key));
+            $this->assertSame(0, DB::table('v2_subscription_rule_log')->count());
+        } finally {
+            $lock->release();
+        }
+        $this->assertNull($guard());
+        $this->assertCount(2, Cache::get($key));
+        $this->assertSame('audit', DB::table('v2_subscription_rule_log')->sole()->action);
+        $this->assertSame('fixture-secret-token', $u->refresh()->token);
+        $this->assertSame('fixture-secret-uuid', $u->uuid);
+    }
+
+    public function test_shared_ip_deduplicates_users_and_only_new_active_members_exceed_limit(): void
+    {
+        $r = $this->request();
+        $rule = $this->rule('ip_multi_user', 'no_nodes', 2);
+        $u = $this->user();
+        $key = 'SUB_RULE_IP_USERS_' . md5('198.51.100.9');
+        Cache::put($key, [90=>time()-600, 91=>time()+100, 92=>time()-5], 600);
+        $service = new SubscriptionRuleService();
+        $this->assertNull($service->guardSubscribe($r, $u));
+        $this->assertNull($service->guardSubscribe($r, $u));
+        $this->assertSame([92, $u->id], array_keys(Cache::get($key)));
+        $this->assertSame(403, $service->guardSubscribe($r, $this->user())->getStatusCode());
+        $this->assertSame('no_nodes', DB::table('v2_subscription_rule_log')->sole()->action);
+        $rule->update(['action'=>'audit']);
+        $this->assertNull((new SubscriptionRuleService())->guardSubscribe($r, $u));
+        $this->assertSame('audit', DB::table('v2_subscription_rule_log')->orderByDesc('id')->value('action'));
     }
 
     public function test_audit_aliases_never_invoke_ambiguous_request_ai_or_block(): void

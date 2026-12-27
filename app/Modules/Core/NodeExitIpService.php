@@ -12,7 +12,9 @@ class NodeExitIpService
 {
     private const CACHE_KEY = 'SUB_RULE_NODE_EXIT_IPS';
     private const REFRESH_SECONDS = 120;
-    private const CACHE_SECONDS = 240;
+    private const GRACE_SECONDS = 60;
+    private const INDEX_KEY = 'SUB_RULE_NODE_INDEX_V2';
+    private const NODE_PREFIX = 'SUB_RULE_NODE_HEARTBEAT_V2:';
     private const CLOUDFLARE_IPV4_CIDRS = [
         '173.245.48.0/20',
         '103.21.244.0/22',
@@ -31,55 +33,81 @@ class NodeExitIpService
         '131.0.72.0/22'
     ];
 
+    public static function isWebsiteNode($name): bool
+    {
+        return (bool)preg_match('~https?://|www\.|官网|网址|网站|发布页~iu', (string)$name);
+    }
+
+    private static function ipv4($ip): ?string
+    {
+        if (!is_string($ip)) return null;
+        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) return $ip;
+        // A dual-stack socket can report an IPv4 peer as ::ffff:a.b.c.d.
+        $packed = @inet_pton($ip);
+        if ($packed !== false && strlen($packed) === 16 && substr($packed, 0, 12) === str_repeat("\0", 10) . "\xff\xff") {
+            return inet_ntop(substr($packed, 12));
+        }
+        return null;
+    }
+
     public function observe(Request $request, $nodeType, $nodeId, $nodeName = '', $nodeHost = '')
     {
+        if (self::isWebsiteNode($nodeName)) return null;
         $ip = $this->sourceIp($request, $nodeHost);
-        if (!$ip || !filter_var($ip, FILTER_VALIDATE_IP)) {
+        if (!$ip) {
             return null;
         }
 
         $now = time();
-        $records = $this->records(false);
-        $key = 'ip:' . $ip;
-        $record = isset($records[$key]) && is_array($records[$key]) ? $records[$key] : [];
-        $nodes = isset($record['nodes']) && is_array($record['nodes']) ? $record['nodes'] : [];
-        $nodeKey = implode(':', [(string)$nodeType, (string)$nodeId]);
-        $nodes[$nodeKey] = [
+        $nodeKey = (string)$nodeType . ':' . (string)$nodeId;
+        $cacheKey = self::NODE_PREFIX . $nodeKey;
+        $previous = Cache::get($cacheKey);
+        $node = [
             'node_type' => (string)$nodeType,
             'node_id' => (string)$nodeId,
             'node_name' => (string)$nodeName,
-            'last_seen_at' => $now
+            'last_seen_at' => $now,
         ];
-
-        $records[$key] = [
+        $record = $node + [
             'ip' => $ip,
-            'node_type' => (string)$nodeType,
-            'node_id' => (string)$nodeId,
-            'node_name' => $this->nodeSummary($nodes),
-            'nodes' => $nodes,
-            'proxy_ip' => SubscriptionClientIp::peer($request),
-            'first_seen_at' => isset($record['first_seen_at']) ? (int)$record['first_seen_at'] : $now,
-            'last_seen_at' => $now
+            'nodes' => [$nodeKey => $node],
+            'proxy_ip' => self::ipv4(SubscriptionClientIp::peer($request)) ?? '',
+            'first_seen_at' => ($previous['ip'] ?? null) === $ip ? ($previous['first_seen_at'] ?? $now) : $now,
         ];
 
-        Cache::put(self::CACHE_KEY, $this->prune($records, $now), self::CACHE_SECONDS);
-
-        return $records[$key];
-    }
-
-    public function isNodeExitIp($ip)
-    {
-        if (!$ip) {
-            return false;
-        }
-
-        foreach ($this->records() as $record) {
-            if (($record['ip'] ?? '') === $ip) {
-                return true;
+        // Heartbeats replace only their own node. The catalog contains keys, never IPs.
+        Cache::put($cacheKey, $record, self::REFRESH_SECONDS + self::GRACE_SECONDS + 1);
+        $index = Cache::get(self::INDEX_KEY, []);
+        if (!isset($index[$nodeKey])) {
+            try {
+                Cache::lock(self::INDEX_KEY . ':lock', 5)->block(2, function () use ($nodeKey, $cacheKey) {
+                    $index = Cache::get(self::INDEX_KEY, []);
+                    if (isset($index[$nodeKey])) return;
+                    if ($index) {
+                        $live = Cache::many(array_values($index));
+                        $index = array_filter($index, static fn ($key) => isset($live[$key]));
+                    }
+                    $index[$nodeKey] = $cacheKey;
+                    Cache::forever(self::INDEX_KEY, $index);
+                });
+            } catch (\Illuminate\Contracts\Cache\LockTimeoutException $e) {
+                // A later heartbeat can retry registration without breaking node sync.
             }
         }
+        return $record;
+    }
 
-        return false;
+    public function reportedIpSet(): array
+    {
+        return array_fill_keys(array_column($this->records(), 'ip'), true);
+    }
+
+    public function isNodeExitIp($ip, ?array $reportedIps = null)
+    {
+        $ip = self::ipv4($ip);
+        if (!$ip) return false;
+        $reportedIps ??= $this->reportedIpSet();
+        return isset($reportedIps[$ip]);
     }
 
     public function snapshot()
@@ -93,18 +121,20 @@ class NodeExitIpService
         $nodes = [];
         $lastSeenAt = 0;
         $reportedIps = [];
+        $graceIps = [];
         $reportedNodes = [];
         foreach ($records as $record) {
             if (!empty($record['ip'])) {
                 $ips[$record['ip']] = true;
                 if (!empty($record['reported'])) {
                     $reportedIps[$record['ip']] = true;
+                    if ($record['source'] === 'grace') $graceIps[$record['ip']] = true;
                 }
             }
             if (!empty($record['nodes']) && is_array($record['nodes'])) {
                 foreach ($record['nodes'] as $nodeKey => $node) {
                     $nodes[$nodeKey] = true;
-                    if (!empty($node['reported']) || !empty($record['reported'])) {
+                    if (!empty($node['reported'])) {
                         $reportedNodes[$nodeKey] = true;
                     }
                 }
@@ -120,6 +150,8 @@ class NodeExitIpService
 
         return [
             'refresh_seconds' => self::REFRESH_SECONDS,
+            'grace_seconds' => self::GRACE_SECONDS,
+            'grace_ip_count' => count($graceIps),
             'ip_count' => count($ips),
             'node_count' => count($nodes),
             'reported_ip_count' => count($reportedIps),
@@ -141,13 +173,31 @@ class NodeExitIpService
             return $records;
         }
 
+        return $this->mergeConfiguredServers($records, $servers);
+    }
+
+    private function mergeConfiguredServers(array $records, array $servers): array
+    {
+        $parents = [];
         foreach ($servers as $server) {
-            if (!$this->isShownServer($server)) {
+            if (($server['type'] ?? '') === 'v2node' && empty($server['parent_id'])) {
+                $parents[$server['id']] = $server['name'] ?? '';
+            }
+        }
+        foreach ($servers as $server) {
+            if (!$this->isShownServer($server) || self::isWebsiteNode($server['name'] ?? '')) {
                 continue;
             }
 
             $nodeType = (string)($server['type'] ?? '');
             $nodeId = (string)($server['id'] ?? '');
+            $nodeName = $server['name'] ?? $nodeId;
+            // A displayed line supplies the host; its parent owns the heartbeat.
+            if ($nodeType === 'v2node' && !empty($server['parent_id']) && isset($parents[$server['parent_id']])) {
+                $nodeId = (string)$server['parent_id'];
+                $nodeName = $parents[$nodeId] ?: $nodeName;
+                if (self::isWebsiteNode($nodeName)) continue;
+            }
             if ($nodeType === '' || $nodeId === '') {
                 continue;
             }
@@ -166,7 +216,7 @@ class NodeExitIpService
                 $nodes[$nodeKey] = [
                     'node_type' => $nodeType,
                     'node_id' => $nodeId,
-                    'node_name' => (string)($server['name'] ?? $nodeId),
+                    'node_name' => (string)$nodeName,
                     'node_host' => $nodeHost,
                     'reported' => false,
                     'last_seen_at' => 0
@@ -182,7 +232,7 @@ class NodeExitIpService
                 'nodes' => $nodes,
                 'proxy_ip' => $reported ? (string)($record['proxy_ip'] ?? '') : '未上报',
                 'reported' => $reported,
-                'source' => $reported ? 'report' : 'dns',
+                'source' => $reported ? $record['source'] : 'dns',
                 'first_seen_at' => (int)($record['first_seen_at'] ?? 0),
                 'last_seen_at' => (int)($record['last_seen_at'] ?? 0)
             ];
@@ -193,6 +243,7 @@ class NodeExitIpService
 
     private function markReportedRecords(array $records)
     {
+        $freshSince = time() - self::REFRESH_SECONDS;
         foreach ($records as $key => $record) {
             if (!is_array($record)) {
                 continue;
@@ -206,7 +257,7 @@ class NodeExitIpService
                     }
                 }
             }
-            $record['source'] = 'report';
+            $record['source'] = $record['last_seen_at'] >= $freshSince ? 'report' : 'grace';
             $records[$key] = $record;
         }
 
@@ -215,7 +266,7 @@ class NodeExitIpService
 
     private function isShownServer($server)
     {
-        return !is_array($server) || !array_key_exists('show', $server) || (int)$server['show'] === 1;
+        return is_array($server) && (!array_key_exists('show', $server) || (int)$server['show'] === 1);
     }
 
     private function serverHost(array $server)
@@ -234,41 +285,32 @@ class NodeExitIpService
         return '';
     }
 
-    private function records($writeBack = true)
+    private function records(): array
     {
-        $records = Cache::get(self::CACHE_KEY, []);
-        if (!is_array($records)) {
-            $records = [];
-        }
-
-        $records = $this->prune($this->mergeByIp($records), time());
-        if ($writeBack) {
-            Cache::put(self::CACHE_KEY, $records, self::CACHE_SECONDS);
-        }
-
-        return $records;
-    }
-
-    private function prune(array $records, $now)
-    {
-        foreach ($records as $key => $record) {
-            if (!is_array($record) || empty($record['ip']) || (int)($record['last_seen_at'] ?? 0) < $now - self::REFRESH_SECONDS) {
-                unset($records[$key]);
-                continue;
-            }
-
-            if (!empty($record['nodes']) && is_array($record['nodes'])) {
-                foreach ($record['nodes'] as $nodeKey => $node) {
-                    if (!is_array($node) || (int)($node['last_seen_at'] ?? 0) < $now - self::REFRESH_SECONDS) {
-                        unset($record['nodes'][$nodeKey]);
-                    }
-                }
-                $record['node_name'] = $this->nodeSummary($record['nodes']);
-                $records[$key] = $record;
+        $now = time();
+        $cutoff = $now - self::REFRESH_SECONDS - self::GRACE_SECONDS;
+        $index = Cache::get(self::INDEX_KEY, []);
+        $values = Cache::many([...array_values($index), self::CACHE_KEY]);
+        $active = [];
+        foreach ($index as $nodeKey => $cacheKey) {
+            $record = $values[$cacheKey] ?? null;
+            if (is_array($record) && ($record['last_seen_at'] ?? 0) >= $cutoff) {
+                $active[$nodeKey] = $record;
             }
         }
 
-        return $records;
+        // Read old heartbeats during rollout only. Never refresh the old key or
+        // resurrect the former IP of a node which has already switched.
+        foreach ((array)($values[self::CACHE_KEY] ?? []) as $record) {
+            if (!is_array($record) || empty($record['ip'])) continue;
+            $nodes = $record['nodes'] ?? [($record['node_type'] ?? '') . ':' . ($record['node_id'] ?? '') => $record];
+            foreach ($nodes as $nodeKey => $node) {
+                if (isset($index[$nodeKey]) || !is_array($node) || ($node['last_seen_at'] ?? 0) < $cutoff) continue;
+                if (($active[$nodeKey]['last_seen_at'] ?? 0) >= $node['last_seen_at']) continue;
+                $active[$nodeKey] = array_replace($record, $node, ['nodes' => [$nodeKey => $node]]);
+            }
+        }
+        return $this->mergeByIp($active);
     }
 
     private function mergeByIp(array $records)
@@ -279,18 +321,20 @@ class NodeExitIpService
                 continue;
             }
 
-            $ip = (string)$record['ip'];
+            $ip = self::ipv4($record['ip']);
+            if (!$ip) continue;
             $key = 'ip:' . $ip;
             $current = isset($merged[$key]) && is_array($merged[$key]) ? $merged[$key] : [];
             $nodes = isset($current['nodes']) && is_array($current['nodes']) ? $current['nodes'] : [];
 
             if (!empty($record['nodes']) && is_array($record['nodes'])) {
                 foreach ($record['nodes'] as $nodeKey => $node) {
-                    if (is_array($node)) {
+                    if (is_array($node) && !self::isWebsiteNode($node['node_name'] ?? '')) {
                         $nodes[$nodeKey] = $node;
                     }
                 }
             } elseif (!empty($record['node_type']) || !empty($record['node_id'])) {
+                if (self::isWebsiteNode($record['node_name'] ?? '')) continue;
                 $nodeKey = implode(':', [(string)($record['node_type'] ?? ''), (string)($record['node_id'] ?? '')]);
                 $nodes[$nodeKey] = [
                     'node_type' => (string)($record['node_type'] ?? ''),
@@ -300,6 +344,7 @@ class NodeExitIpService
                 ];
             }
 
+            if (!$nodes) continue;
             $lastSeenAt = max((int)($current['last_seen_at'] ?? 0), (int)($record['last_seen_at'] ?? 0));
             $useLatest = (int)($record['last_seen_at'] ?? 0) >= (int)($current['last_seen_at'] ?? 0);
             $merged[$key] = [
@@ -308,7 +353,7 @@ class NodeExitIpService
                 'node_id' => $useLatest ? (string)($record['node_id'] ?? '') : (string)($current['node_id'] ?? ''),
                 'node_name' => $this->nodeSummary($nodes),
                 'nodes' => $nodes,
-                'proxy_ip' => $useLatest ? (string)($record['proxy_ip'] ?? '') : (string)($current['proxy_ip'] ?? ''),
+                'proxy_ip' => $useLatest ? (self::ipv4($record['proxy_ip'] ?? '') ?? '') : ($current['proxy_ip'] ?? ''),
                 'first_seen_at' => min((int)($current['first_seen_at'] ?? $record['first_seen_at'] ?? time()), (int)($record['first_seen_at'] ?? time())),
                 'last_seen_at' => $lastSeenAt
             ];
@@ -349,38 +394,33 @@ class NodeExitIpService
     private function sourceIp(Request $request, $nodeHost = '')
     {
         $proxyIp = SubscriptionClientIp::peer($request);
+        if ($proxyIp === '') return null;
+        $ip = $proxyIp;
         if (SubscriptionClientIp::trusted($proxyIp, self::CLOUDFLARE_IPV4_CIDRS)) {
             $ip = SubscriptionClientIp::resolve($request, self::CLOUDFLARE_IPV4_CIDRS);
-            if ($ip !== $proxyIp) return $ip;
-            return $this->nodeHostIp($nodeHost);
+            if ($ip === $proxyIp) $ip = '';
         }
 
-        return $proxyIp;
+        // Never allowlist a proxy or pick a different hop from the forwarding chain.
+        // For an IPv6 heartbeat use only the node host from panel configuration.
+        return self::ipv4($ip) ?? $this->nodeHostIp($nodeHost);
     }
 
     private function nodeHostIp($nodeHost)
     {
         $nodeHost = trim((string)$nodeHost);
-        if ($nodeHost === '') {
+        if (in_array($nodeHost, ['', '0.0.0.0', '1.1.1.1'], true)) {
             return null;
         }
 
         if (filter_var($nodeHost, FILTER_VALIDATE_IP)) {
-            return inet_ntop(inet_pton($nodeHost));
+            return self::ipv4($nodeHost);
         }
 
-        $ips = @gethostbynamel($nodeHost);
-        if (!is_array($ips)) {
-            return null;
-        }
-
-        foreach ($ips as $ip) {
-            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
-                return $ip;
-            }
-        }
-
-        return null;
+        if (!filter_var($nodeHost, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME)) return null;
+        $ips = Cache::remember('SUB_RULE_NODE_A:' . sha1($nodeHost), 15,
+            static fn () => @gethostbynamel($nodeHost) ?: []);
+        return self::ipv4($ips[0] ?? null);
     }
 
 }

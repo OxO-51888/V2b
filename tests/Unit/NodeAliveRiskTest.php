@@ -64,59 +64,56 @@ class NodeAliveRiskTest extends TestCase
         $this->assertSame(2, $evidence['network_group_count']);
     }
 
-    public function test_three_consecutive_windows_with_stable_groups_qualify(): void
+    public function test_full_five_minutes_not_three_calendar_buckets(): void
     {
         $service = new SubscriptionRuleService();
-        $groups = ['10.1.0.0/16', '20.1.0.0/16', '30.1.0.0/16'];
-        $ruleId = 71001;
-        $userId = 81001;
-
-        $first = $this->invoke($service, 'advanceNodeAliveState', [$ruleId, $userId, $groups, 1200]);
-        $second = $this->invoke($service, 'advanceNodeAliveState', [$ruleId, $userId, $groups, 1320]);
-        $third = $this->invoke($service, 'advanceNodeAliveState', [$ruleId, $userId, $groups, 1440]);
-
-        $this->assertSame(1, $first['consecutive_windows']);
-        $this->assertSame(2, $second['consecutive_windows']);
-        $this->assertSame(3, $third['consecutive_windows']);
-        $this->assertSame(3, $third['stable_network_group_count']);
+        $check = fn ($t) => $this->invoke($service, 'advanceNodeAliveState', [71001, 81001, ['a','b','c'], $t]);
+        foreach ([119,120,240,359,418] as $t) {
+            $state = $check($t);
+            $this->assertSame($t - 119, $state['duration_seconds']);
+            $this->assertSame(0, $state['stable_network_group_count']);
+        }
+        $this->assertSame(3, $check(419)['stable_network_group_count']);
+        $this->assertSame(300, $check(419)['duration_seconds']);
     }
 
-    public function test_a_missing_window_breaks_the_streak(): void
+    public function test_recovery_or_a_gap_breaks_the_streak(): void
     {
         $service = new SubscriptionRuleService();
-        $groups = ['10.1.0.0/16', '20.1.0.0/16', '30.1.0.0/16'];
-
-        $this->invoke($service, 'advanceNodeAliveState', [71002, 81002, $groups, 1200]);
-        $afterGap = $this->invoke($service, 'advanceNodeAliveState', [71002, 81002, $groups, 1440]);
-
-        $this->assertSame(1, $afterGap['consecutive_windows']);
+        $check = fn ($t, $g = ['a','b','c']) => $this->invoke($service, 'advanceNodeAliveState', [71002, 81002, $g, $t]);
+        $check(1200);
+        $this->assertSame(120, $check(1320)['duration_seconds']);
+        $this->assertSame(0, $check(1441)['duration_seconds']);
+        $this->assertNull($check(1442, []));
+        $this->assertSame(0, $check(1443)['duration_seconds']);
+        $this->assertNull($check(1444, ['a','b']));
+        $this->assertSame(0, $check(1445)['duration_seconds']);
     }
 
-    public function test_network_groups_must_remain_stable_across_windows(): void
+    public function test_network_groups_must_persist_across_every_report(): void
     {
         $service = new SubscriptionRuleService();
+        $check = fn ($t, $g) => $this->invoke($service, 'advanceNodeAliveState', [71003, 81003, $g, $t]);
+        $check(0, ['a','b','c','d']);
+        $check(100, ['a','b','d']);
+        $check(200, ['a','b','c']);
+        $state = $check(300, ['a','b','c','d']);
+        $this->assertSame(2, $state['stable_network_group_count']);
+        $this->assertSame(100, $state['duration_seconds']);
+        $check(400, ['a','b','c']);
+        $this->assertSame(300, $check(500, ['a','b','c'])['duration_seconds']);
+    }
 
-        $this->invoke($service, 'advanceNodeAliveState', [
-            71003,
-            81003,
-            ['10.1.0.0/16', '20.1.0.0/16', '30.1.0.0/16'],
-            1200,
-        ]);
-        $this->invoke($service, 'advanceNodeAliveState', [
-            71003,
-            81003,
-            ['10.1.0.0/16', '20.1.0.0/16', '40.1.0.0/16'],
-            1320,
-        ]);
-        $third = $this->invoke($service, 'advanceNodeAliveState', [
-            71003,
-            81003,
-            ['10.1.0.0/16', '20.1.0.0/16', '50.1.0.0/16'],
-            1440,
-        ]);
-
-        $this->assertSame(3, $third['consecutive_windows']);
-        $this->assertSame(2, $third['stable_network_group_count']);
+    public function test_node_reset_requires_block_and_score_together(): void
+    {
+        $service = new AiRiskService();
+        foreach ([['allow',100,90,false],['allow',90,90,false],['block',89,90,false],
+                  ['block',94,95,false],['block',90,90,true]] as [$decision,$score,$threshold,$blocked]) {
+            $reply = json_encode(['decision'=>$decision,'risk_score'=>$score]);
+            $result = $this->invoke($service, 'parseDecision', [$reply, $threshold, true]);
+            $this->assertSame($blocked, $result['block']);
+            $this->assertSame($blocked ? 'block' : 'allow', $result['decision']);
+        }
     }
 
     public function test_node_alive_ai_threshold_is_never_lower_than_90(): void
@@ -183,7 +180,6 @@ class NodeAliveRiskTest extends TestCase
     private function invoke($object, $method, array $arguments = [])
     {
         $reflection = new ReflectionMethod($object, $method);
-        $reflection->setAccessible(true);
         return $reflection->invokeArgs($object, $arguments);
     }
 }

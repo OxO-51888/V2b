@@ -64,6 +64,8 @@ for(const platform of platforms)for(const source of sources)for(const title of n
   for(const client of N.clients){
    for(const model of [N,old]){
     const link=model.clientURL(client);assert(link);assertTransport(importedURL(link,client),source,client.flag);
+    if(client.scheme==='copy')assert.equal(link.split('#')[1],title.startsWith('myurl=')?encodeURIComponent(title):title||'\u8ba2\u9605');
+    if(client.scheme==='shadowrocket')assert.equal(link.split('?remark=')[1],encodeURIComponent(title||'\u8ba2\u9605'));
     if(expectedProtocols[client.id])assert.equal(new URL(link).protocol,expectedProtocols[client.id]);
     if(client.id==='clash-verge')assert.equal(new URL(link).searchParams.get('url'),vergeDecode(link));
     if(['clash-verge','clash-nyanpasu','nekobox'].includes(client.id))assert.equal(new URL(link).searchParams.get('name'),title||'\u8ba2\u9605');
