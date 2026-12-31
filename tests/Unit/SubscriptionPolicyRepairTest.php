@@ -4,6 +4,8 @@ namespace Tests\Unit;
 
 use App\Http\Controllers\V1\Admin\SubscriptionRuleController;
 use App\Models\SubscriptionRule;
+use App\Models\SubscriptionRuleLog;
+use App\Modules\Security\SubscriptionRuleExplanationService;
 use App\Models\User;
 use App\Modules\Security\AiRiskService;
 use App\Modules\Security\SubscriptionResponseAudit;
@@ -72,6 +74,161 @@ class SubscriptionPolicyRepairTest extends TestCase
         foreach ([300,240,180,120,60] as $offset) $this->invoke($s,'advanceNodeAliveState',[$rule->id,$u->id,$e['network_groups'],time()-$offset]);
         $s->guardNodeAliveIp($this->request('Go-http-client/1.1'),$u->id,$data,16,'v2node',1);
         return $data;
+    }
+
+    private function report(SubscriptionRule $rule, User $u, int $count=12, int $groups=6, int $duration=900): void
+    {
+        $ips = array_map(fn ($n) => '10.'.($n % $groups).'.1.'.$n, range(1,$count));
+        $data = [['aliveips'=>$ips],['aliveips'=>array_reverse($ips)]];
+        $s = new SubscriptionRuleService();
+        $e = $this->invoke($s,'buildNodeAliveEvidence',[$data]);
+        $now = time();
+        for ($offset=$duration; $offset>0; $offset-=60) {
+            $this->invoke($s, 'advanceNodeAliveState', [$rule->id,$u->id,$e['network_groups'],
+                $now-$offset,$ips,hash('sha256',$u->token),$rule->condition_value]);
+        }
+        $s->guardNodeAliveIp($this->request('Go-http-client/1.1'),$u->id,$data,2*$count,'v2node',1);
+    }
+
+    private function fakeReview(): RepairFixtureAi
+    {
+        config(['v2board.ai_risk_enable'=>true,'v2board.ai_risk_api_key'=>'fixture-only','v2board.ai_risk_block_score'=>80]);
+        $ai = new RepairFixtureAi();
+        $ai->reply='{"decision":"block","risk_score":100,"reason":"fixture"}';
+        app()->instance(AiRiskService::class,$ai);
+        return $ai;
+    }
+
+    public function test_seven_observed_patterns_and_weak_direct_reset_only_record(): void
+    {
+        $ai=$this->fakeReview();
+        $rule=$this->rule('node_alive_ip_over_limit','ai_review',8);
+        foreach ([[12,3,300],[10,9,300],[9,5,300],[9,6,900],[9,8,309],[15,9,301],[9,6,300],
+                  [11,11,1200],[30,5,1200],[12,6,600],[12,6,900]] as $i=>[$ips,$groups,$duration]) {
+            if ($i===10) $rule->update(['condition_value'=>14]);
+            $u=$this->user();
+            $this->report($rule,$u,$ips,$groups,$duration);
+            if ($i===10) {
+                $this->assertFalse(SubscriptionRuleLog::where('user_id',$u->id)->exists());
+                continue;
+            }
+            $log=SubscriptionRuleLog::where('user_id',$u->id)->sole();
+            $this->assertSame('audit',$log->action);
+            $this->assertSame(SubscriptionRuleLog::NODE_OBSERVATION,$log->reason);
+            $this->assertNull($log->reset_result);
+            $this->assertSame('recorded',(new SubscriptionRuleExplanationService())->explain($log)['status']);
+            $this->assertSame('fixture-secret-token',$u->refresh()->token);
+            $this->assertSame('fixture-secret-uuid',$u->uuid);
+        }
+        $rule->update(['action'=>'reset_subscribe','condition_value'=>8]);
+        $this->nodeEvidence($rule,$u);
+        $this->assertSame('fixture-secret-token',$u->refresh()->token);
+        $this->assertSame(0,$ai->calls);
+        $this->assertSame(0,SubscriptionRuleLog::forRiskAnalysis()->count());
+        $this->assertSame(0,$this->invoke($ai,'buildLogPayload',[SubscriptionRuleLog::all()])['sample_count']);
+    }
+
+    public function test_current_row_and_repeated_episode_are_not_past_evidence(): void
+    {
+        $ai=$this->fakeReview();
+        $rule=$this->rule('node_alive_ip_over_limit','ai_review',8);
+        $u=$this->user();
+        $ai->reply='{"decision":"allow","risk_score":99}';
+        $this->report($rule,$u);
+        $this->assertSame([],$ai->payload['recent_same_user_hits']);
+        $log=SubscriptionRuleLog::sole();
+        $this->assertSame('allow',$log->ai_decision);
+        $this->assertStringContainsString('stable_ips_15m=12 reset_groups=6',$ai->payload['current_hit']['matched_value']);
+        $base=['rule_type'=>$rule->type,'user_id'=>$u->id,'reason'=>$rule->type,'action'=>'ai_review',
+            'token_hash'=>hash('sha256',$u->token)];
+        $other='episode=ab12345678901234';
+        foreach ([$other,$other] as $entry) SubscriptionRuleLog::create($base+['matched_value'=>$entry]);
+        SubscriptionRuleLog::create(['token_hash'=>'old','matched_value'=>'episode=cd12345678901234']+$base);
+        $current=SubscriptionRuleLog::create($base+['matched_value'=>$log->matched_value]);
+        SubscriptionRuleLog::create($base+['matched_value'=>'episode=ef12345678901234']);
+        $payload=$this->invoke($ai,'buildRealtimePayload',[$this->request(),$u,$rule,$rule->type,$current->matched_value,$current->id]);
+        $this->assertSame(1,$payload['user_snapshot']['recent_rule_hits']);
+        $this->assertSame($other,$payload['recent_same_user_hits'][0]['matched_value']);
+        $this->assertSame('fixture-secret-token',$u->refresh()->token);
+    }
+
+    public function test_normal_subscription_history_excludes_only_current_and_later_ids_even_with_equal_times(): void
+    {
+        $ai=$this->fakeReview(); $u=$this->user();
+        $rule=$this->rule('ua_cli_fetch','ai_review');
+        SubscriptionRuleLog::create(['user_id'=>$u->id,'rule_type'=>'ip_spread','reason'=>'ip_spread','created_at'=>time()]);
+        $r=(new SubscriptionRuleService())->guardSubscribe($this->request('curl/8.1'),$u);
+        $this->assertSame(403,$r->getStatusCode());
+        $this->assertSame(['ip_spread'],array_column($ai->payload['recent_same_user_hits'],'rule_type'));
+        $this->assertSame(1,$ai->payload['user_snapshot']['recent_rule_hits']);
+    }
+
+    public function test_ai_needs_explicit_block_and_strict_score_before_rotating_both_credentials(): void
+    {
+        $rule=$this->rule('node_alive_ip_over_limit','ai_review',8);
+        foreach ([['allow',100,80,false],['block',94,80,false],['block',95,98,false],['block',95,80,true]] as [$decision,$score,$floor,$reset]) {
+            $u=$this->user();$ai=$this->fakeReview();
+            config(['v2board.ai_risk_block_score'=>$floor]);
+            $ai->reply=json_encode(['decision'=>$decision,'risk_score'=>$score]);
+            $this->report($rule,$u);
+            $this->assertSame(1,$ai->calls);
+            $this->assertSame($reset?'ok':null,SubscriptionRuleLog::where('user_id',$u->id)->sole()->reset_result);
+            $this->assertSame($reset,$u->refresh()->token!=='fixture-secret-token');
+            $this->assertSame($reset,$u->uuid!=='fixture-secret-uuid');
+        }
+    }
+
+    public function test_recovery_during_review_invalidates_the_decision(): void
+    {
+        $rule=$this->rule('node_alive_ip_over_limit','ai_review',8);
+        $ai=$this->fakeReview(); $u=$this->user();
+        $ai->during=function () use ($u) {
+            (new SubscriptionRuleService())->guardNodeAliveIp($this->request(),$u->id,[],0,'v2node',1);
+        };
+        $this->report($rule,$u);
+        $this->assertSame('stale',SubscriptionRuleLog::sole()->reset_result);
+        $this->assertSame('fixture-secret-token',$u->refresh()->token);
+    }
+
+    public function test_manual_rotation_during_review_is_not_overwritten_or_charged_a_cooldown(): void
+    {
+        $rule=$this->rule('node_alive_ip_over_limit','ai_review',8);
+        $ai=$this->fakeReview(); $u=$this->user();
+        $ai->during=function () use ($u) {
+            DB::table('v2_user')->where('id',$u->id)->update(['token'=>'manual-token','uuid'=>'manual-uuid']);
+        };
+        $this->report($rule,$u);
+        $this->assertSame('stale',SubscriptionRuleLog::sole()->reset_result);
+        $this->assertSame('manual-token',$u->refresh()->token);
+        $this->assertSame('manual-uuid',$u->uuid);
+        $this->assertFalse($this->invoke(new SubscriptionRuleService(),'isNodeAliveResetCoolingDown',[$u->id]));
+    }
+
+    public function test_rule_disabled_during_review_prevents_rotation(): void
+    {
+        $rule=$this->rule('node_alive_ip_over_limit','ai_review',8);
+        $ai=$this->fakeReview(); $u=$this->user();
+        $ai->during=fn () => $rule->update(['enabled'=>0]);
+        $this->report($rule,$u);
+        $this->assertSame('stale',SubscriptionRuleLog::sole()->reset_result);
+        $this->assertSame('fixture-secret-token',$u->refresh()->token);
+        $this->assertSame('fixture-secret-uuid',$u->uuid);
+    }
+
+    public function test_eight_ips_do_not_trigger_and_unavailable_ai_keeps_strong_case_pending(): void
+    {
+        $rule=$this->rule('node_alive_ip_over_limit','ai_review',8);
+        $ai=$this->fakeReview(); $u=$this->user();
+        (new SubscriptionRuleService())->guardNodeAliveIp($this->request(),$u->id,
+            [['aliveips'=>array_map(fn ($n) => '10.'.$n.'.0.1',range(1,8))]],8,'v2node',1);
+        $this->assertSame(0,SubscriptionRuleLog::count());
+        $this->assertSame(0,$ai->calls);
+        $ai->fail=true;
+        $this->report($rule,$u);
+        $this->assertSame('pending',SubscriptionRuleLog::sole()->ai_decision);
+        $this->assertNull(SubscriptionRuleLog::sole()->reset_result);
+        $this->assertSame('fixture-secret-token',$u->refresh()->token);
+        $this->assertSame('fixture-secret-uuid',$u->uuid);
     }
 
     public function test_admin_save_preserves_the_configured_node_threshold_and_action(): void
@@ -238,8 +395,8 @@ class SubscriptionPolicyRepairTest extends TestCase
     public function test_explicit_node_rotation_retains_the_existing_cooldown(): void
     {
         $rule=$this->rule('node_alive_ip_over_limit','reset_subscribe',8); $u=$this->user();
-        $this->nodeEvidence($rule,$u); $this->assertNotSame('fixture-secret-token',$u->refresh()->token);
-        $before=$u->token; $rule->update(['sort'=>1]); $this->nodeEvidence($rule,$u);
+        $this->report($rule,$u); $this->assertNotSame('fixture-secret-token',$u->refresh()->token);
+        $before=$u->token; $rule->update(['sort'=>1]); $this->report($rule,$u);
         $this->assertSame($before,$u->refresh()->token);
     }
 
@@ -254,7 +411,7 @@ class SubscriptionPolicyRepairTest extends TestCase
             $r=$s->guardSubscribe($this->request(),$u);
             $this->assertSame(503,$r->getStatusCode()); $this->assertSame('5',$r->headers->get('Retry-After'));
             $this->assertStringContainsString('no-store',$r->headers->get('Cache-Control'));
-            $node=$this->rule('node_alive_ip_over_limit','ai_review',8); $this->nodeEvidence($node,$u);
+            $node=$this->rule('node_alive_ip_over_limit','ai_review',8); $this->report($node,$u);
             $this->assertSame('fixture-secret-token',$u->refresh()->token);
             $this->assertSame(2,DB::table('v2_subscription_rule_log')->where('ai_decision','pending')->count());
         } finally { $a->release(); $b->release(); }
@@ -321,12 +478,16 @@ class SubscriptionPolicyRepairTest extends TestCase
 
 class RepairFixtureAi extends AiRiskService
 {
+    public array $payload=[];
+    public ?\Closure $during=null;
     public bool $fail=false;
     public int $calls=0;
     public string $reply='{"decision":"allow","risk_score":0,"reason":"fixture"}';
     protected function callModel(array $config,array $messages,$timeout,$maxTokens)
     {
         $this->calls++;
+        $this->payload=json_decode($messages[1]['content'],true);
+        if ($this->during) ($this->during)();
         if ($this->fail) throw new \RuntimeException('fixture-upstream-secret');
         return $this->reply;
     }

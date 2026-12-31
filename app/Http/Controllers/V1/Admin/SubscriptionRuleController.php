@@ -25,7 +25,7 @@ class SubscriptionRuleController extends Controller
     private const CLOUDFLARE_SYNC_INTERVAL = 86400;
     private const CLOUDFLARE_SYNC_FAILURE_CACHE_KEY = 'SUBSCRIPTION_RULE_CLOUDFLARE_SYNC_FAILURE_AT';
     private const CLOUDFLARE_SYNC_FAILURE_RETRY = 3600;
-    private const NODE_ALIVE_REMARK = '在线 IP 连续超限满 5 分钟，且至少 3 组网络持续出现，才执行所选动作。仅记录不拦截；不下发节点暂停订阅 10 分钟；AI 审查须明确拒绝且达到风险分阈值才重置。重置后 24 小时内不重复重置。';
+    private const NODE_ALIVE_REMARK = '连续超限且至少 3 组网络持续在线 5 分钟才记录。不下发节点时暂停 10 分钟。自动重置要求同一批 IP 连续超限 15 分钟，至少 12 个 IP、6 组网络，否则仅记录。AI 审查还须明确拒绝且达到风险分阈值（最低 95 分）。重置后 24 小时内不重复重置。';
     private const RULE_DEFAULTS = [
         'pull_frequency' => ['condition' => 30, 'name' => '5分钟同订阅超过%d次'],
         'ip_spread' => ['condition' => 8, 'name' => '10分钟同订阅超过%d个真实IP'],

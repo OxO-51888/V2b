@@ -7,11 +7,12 @@ use Illuminate\Database\Eloquent\Model;
 class SubscriptionRuleLog extends Model
 {
     public const NODE_EXIT_BYPASS = 'node_exit_ip_bypass';
+    public const NODE_OBSERVATION = 'node_alive_observation';
 
     public function scopeForRiskAnalysis($query)
     {
         return $query->where(function ($q) {
-            $q->whereNull('reason')->orWhere('reason', '<>', self::NODE_EXIT_BYPASS);
+            $q->whereNull('reason')->orWhereNotIn('reason', [self::NODE_EXIT_BYPASS, self::NODE_OBSERVATION]);
         });
     }
 

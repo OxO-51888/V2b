@@ -103,10 +103,25 @@ class Hy2Controller extends Controller
 
     public function alive(Request $request, Hy2Online $online)
     {
+        $node = $this->node($request);
+        if ($request->header('X-Hy2-Slots') === '1') {
+            return response()->json([
+                'alive' => (object) [], 'alive_version' => 2,
+                'slot_ticket' => $online->ticket($node->id),
+            ]);
+        }
         return response()->json([
-            'alive' => (object) $online->counts($this->node($request)->group_id ?? []),
+            'alive' => (object) $online->counts($node->group_id ?? []),
             'alive_version' => 2,
         ]);
+    }
+
+    public function claimSlot(Request $request, Hy2Online $online)
+    {
+        $node = $this->node($request);
+        return response()->json(['allowed' => $online->claim(
+            $node->id, $node->group_id ?? [], $this->jsonBody($request)
+        )]);
     }
 
     public function reportAlive(Request $request, Hy2Online $online)

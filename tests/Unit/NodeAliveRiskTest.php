@@ -116,7 +116,7 @@ class NodeAliveRiskTest extends TestCase
         }
     }
 
-    public function test_node_alive_ai_threshold_is_never_lower_than_90(): void
+    public function test_node_alive_ai_threshold_is_never_lower_than_95(): void
     {
         $rule = new SubscriptionRule();
         $rule->type = 'node_alive_ip_over_limit';
@@ -127,7 +127,45 @@ class NodeAliveRiskTest extends TestCase
             [['ai_risk_block_score' => 80], $rule]
         );
 
-        $this->assertSame(90, $score);
+        $this->assertSame(95, $score);
+        $this->assertSame(98, $this->invoke(new AiRiskService(), 'blockScoreForRule',
+            [['ai_risk_block_score' => 98], $rule]));
+    }
+
+    public function test_strong_evidence_requires_the_same_ips_and_credential_for_fifteen_minutes(): void
+    {
+        $service = new SubscriptionRuleService();
+        $ips = array_map(fn ($n) => '10.'.($n % 6).'.0.'.$n, range(1,12));
+        $groups = ['a','b','c','d','e','f'];
+        $check = fn ($t, $list, $token = 'one', $limit = 8) =>
+            $this->invoke($service, 'advanceNodeAliveState', [22,33,$groups,$t,$list,$token,$limit]);
+        foreach (range(0,840,60) as $t) $this->assertFalse($check($t,$ips)['reset_ready']);
+        $this->assertFalse($check(899,$ips)['reset_ready']);
+        $ready = $check(900,$ips);
+        $this->assertTrue($ready['reset_ready']);
+        $this->assertSame($ready['episode'], $check(901,array_reverse($ips))['episode']);
+        $this->assertFalse($check(902,$ips,'one',12)['reset_ready']);
+        $ips[0] = '10.1.0.230';
+        $this->assertFalse($check(903,$ips)['reset_ready']);
+        foreach (range(963,1803,60) as $t) $r=$check($t,$ips);
+        $this->assertTrue($r['reset_ready']);
+        $this->assertNotSame($ready['episode'], $r['episode']);
+        $this->assertFalse($check(1804,$ips,'two')['reset_ready']);
+        $this->assertSame(0,$check(1925,$ips,'two')['duration_seconds']);
+    }
+
+    public function test_ipv6_subnets_in_one_48_do_not_supply_six_independent_reset_networks(): void
+    {
+        $service = new SubscriptionRuleService();
+        $ips = array_map(fn ($n) => '2001:db8:1:'.$n.'::1', range(1,12));
+        $groups = $this->invoke($service, 'buildNodeAliveEvidence', [[['aliveips'=>$ips]]])['network_groups'];
+        $this->assertCount(12, $groups);
+        foreach (range(0,900,60) as $t) {
+            $state=$this->invoke($service,'advanceNodeAliveState',[1,2,$groups,$t,$ips,'fixture']);
+        }
+        $this->assertSame(12,$state['stable_ips']);
+        $this->assertSame(1,$state['reset_groups']);
+        $this->assertFalse($state['reset_ready']);
     }
 
     public function test_ai_block_below_threshold_is_allowed(): void

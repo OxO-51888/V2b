@@ -35,6 +35,60 @@ class Hy2ContractTest extends TestCase
     private function batch(int $sequence=1,int $u=400,int $d=600): array
     { return ['sequence'=>$sequence,'rows'=>[['uid'=>1,'u'=>$u,'d'=>$d]]]; }
 
+    private function slot(int $node, string $ip, ?string $generation = null): bool
+    {
+        $response = $this->send('slots', 'POST', [
+            'uid' => 1, 'ip' => $ip, 'generation' => $generation ?? hash('sha256','user-1'),
+        ], ['X-Node-ID'=>(string)$node]);
+        $this->assertSame(200, $response->getStatusCode(), $response->getContent());
+        return json_decode($response->getContent(), true)['allowed'];
+    }
+
+    private function ticket(int $node): string
+    {
+        $response = $this->send('alive', 'GET', null, ['X-Hy2-Slots'=>'1','X-Node-ID'=>(string)$node]);
+        $data = json_decode($response->getContent(), true);
+        $this->assertSame(2, $data['alive_version']);
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{32}$/', $data['slot_ticket']);
+        return $data['slot_ticket'];
+    }
+
+    public function testSlotsShareDistinctSourcesAndFenceLateFullReports(): void
+    {
+        DB::table('v2_user')->where('id',1)->update(['device_limit'=>4]);
+        $old = $this->ticket(1);
+        for ($i=1; $i<=4; $i++) $this->assertTrue($this->slot($i, "192.0.2.$i"));
+        $this->assertFalse($this->slot(5,'192.0.2.5'));
+        $this->assertTrue($this->slot(5,'::ffff:192.0.2.1'));
+        $this->assertSame(409, $this->send('alive','POST',[],['X-Hy2-Slot-Ticket'=>$old])->getStatusCode());
+        $this->assertSame(4, (new App\Modules\Core\Hy2Online())->states([1])[1]['alive_ip']);
+        $ticket = $this->ticket(1);
+        $this->assertSame(200, $this->send('alive','POST',[],['X-Hy2-Slot-Ticket'=>$ticket])->getStatusCode());
+        $this->assertFalse($this->slot(6,'2001:db8::1'));
+        $this->assertSame(200, $this->send('alive','POST',[],[
+            'X-Node-ID'=>'5','X-Hy2-Slot-Ticket'=>$this->ticket(5),
+        ])->getStatusCode());
+        $this->assertTrue($this->slot(1,'2001:db8::1'));
+        $this->assertSame(409,$this->send('alive','POST',[],['X-Hy2-Slot-Ticket'=>$ticket])->getStatusCode());
+        $this->assertFalse($this->slot(2,'192.0.2.5'));
+        $this->assertSame([1=>4],(new App\Modules\Core\Hy2Online())->counts([1]));
+    }
+
+    public function testSlotRejectsStaleCredentialsAndInvalidSources(): void
+    {
+        $this->assertFalse($this->slot(1, '192.0.2.1', hash('sha256','old')));
+        $this->assertSame(422,$this->send('slots','POST',['uid'=>1,'ip'=>'invalid',
+            'generation'=>hash('sha256','user-1')])->getStatusCode());
+        $this->assertSame(401,$this->send('slots','POST',[],['Authorization'=>'Bearer invalid'])->getStatusCode());
+        DB::table('v2_user')->where('id',1)->update(['group_id'=>2]);
+        $this->assertFalse($this->slot(1,'192.0.2.1'));
+        DB::table('v2_user')->where('id',1)->update(['group_id'=>1,'banned'=>1]);
+        $this->assertFalse($this->slot(1,'192.0.2.1'));
+        DB::table('v2_user')->where('id',1)->update(['banned'=>0,'d'=>1000]);
+        $this->assertFalse($this->slot(1,'192.0.2.1'));
+        $this->assertSame(0,DB::table('v2_hy2_online')->count());
+    }
+
     public function testOnlyExplicitHy2RoutesRemain(): void
     {
         $this->assertSame(200,$this->send('config')->getStatusCode());

@@ -22,6 +22,10 @@ class SubscriptionRuleService
     private const NODE_ALIVE_REQUIRED_SECONDS = 300;
     private const NODE_ALIVE_MAX_GAP = 120;
     private const NODE_ALIVE_RESET_COOLDOWN = 86400;
+    private const NODE_RESET_MIN_IPS = 12;
+    private const NODE_RESET_MIN_GROUPS = 6;
+    private const NODE_RESET_SECONDS = 900;
+    public const NODE_RESET_AI_SCORE = 95;
     private const PULL_FREQUENCY_BLOCK_SECONDS = 300;
     private const PULL_FREQUENCY_MAX_BLOCK_SECONDS = 86400;
     private const PULL_FREQUENCY_STRIKE_TTL = 86400;
@@ -247,22 +251,32 @@ class SubscriptionRuleService
             : (int)$aliveIpCount;
         $limit = max(1, (int)($rule->condition_value ?? self::NODE_ALIVE_AI_REVIEW_LIMIT));
         $overLimit = $aliveIpCount > $limit && $evidence['network_group_count'] >= self::NODE_ALIVE_MIN_NETWORK_GROUPS;
+        $action = $this->normalizeAction($rule->action);
+        $canReset = in_array($action, ['ai_review', 'reset_subscribe'], true);
+        $candidate = $canReset && $overLimit && $aliveIpCount >= self::NODE_RESET_MIN_IPS
+            && $evidence['network_group_count'] >= self::NODE_RESET_MIN_GROUPS;
+        $user = $candidate ? User::find((int)$userId) : null;
         $state = $this->advanceNodeAliveState(
             (int)$rule->id,
             (int)$userId,
-            $overLimit ? $evidence['network_groups'] : []
+            $overLimit ? $evidence['network_groups'] : [],
+            null,
+            $user ? $evidence['ips'] : [],
+            $user ? hash('sha256', (string)$user->token) : '',
+            $limit
         );
         if (!$state || $state['duration_seconds'] < self::NODE_ALIVE_REQUIRED_SECONDS) {
             return null;
         }
 
-        $user = User::find((int)$userId);
+        $user ??= User::find((int)$userId);
         if (!$user) {
             return null;
         }
 
-        $action = $this->normalizeAction($rule->action);
         $dedupeKey = 'SUB_RULE_NODE_ALIVE_' . $rule->id . '_' . $user->id . '_' . SubscriptionRule::policyRevision();
+        $observe = $canReset && !$state['reset_ready'];
+        if ($observe) $dedupeKey .= ':observe';
         if (!Cache::add($dedupeKey, time(), 600)) {
             return null;
         }
@@ -277,7 +291,11 @@ class SubscriptionRuleService
             $evidence,
             $state
         );
-        return $this->applyNodeAction($rule, $request, $user, 'node_alive_ip_over_limit', $matchedValue);
+        if ($observe) {
+            $this->logHit($rule, $request, $user, SubscriptionRuleLog::NODE_OBSERVATION, $matchedValue, 'audit');
+            return null;
+        }
+        return $this->applyNodeAction($rule, $request, $user, 'node_alive_ip_over_limit', $matchedValue, $state);
     }
 
     private function guardPullFrequency(Request $request, User $user)
@@ -749,7 +767,7 @@ class SubscriptionRuleService
         }
     }
 
-    private function applyNodeAction(SubscriptionRule $rule, Request $request, User $user, $reason, $matchedValue = '')
+    private function applyNodeAction(SubscriptionRule $rule, Request $request, User $user, $reason, $matchedValue, array $state)
     {
         $action = $this->normalizeAction($rule->action);
         if (
@@ -761,21 +779,24 @@ class SubscriptionRuleService
 
         $log = $this->logHit($rule, $request, $user, $reason, $matchedValue, $action);
 
+        if (in_array($action, ['ai_review', 'reset_subscribe'], true) && (!$log || !$state['reset_ready'])) {
+            return null;
+        }
         if ($action === 'ai_review') {
-            $decision = app(AiRiskService::class)->reviewSubscriptionRequest($request, $user, $rule, $reason, $matchedValue);
+            $decision = app(AiRiskService::class)->reviewSubscriptionRequest($request, $user, $rule, $reason, $matchedValue, $log->id);
             $this->updateAiDecisionLog($log, $decision);
             if (($decision['decision'] ?? '') === 'pending') {
                 Cache::put('SUB_RULE_NODE_ALIVE_' . $rule->id . '_' . $user->id . '_' . SubscriptionRule::policyRevision(), time(), 5);
             }
             if (($decision['decision'] ?? '') === 'block' && !empty($decision['block'])
-                && ($decision['risk_score'] ?? 0) >= 90) {
-                $this->resetNodeAliveSecret($user, $log);
+                && ($decision['risk_score'] ?? 0) >= max(self::NODE_RESET_AI_SCORE, (int)config('v2board.ai_risk_block_score', 80))) {
+                $this->resetNodeAliveSecret($user, $log, $state);
             }
             return null;
         }
 
         if ($action === 'reset_subscribe') {
-            $this->resetNodeAliveSecret($user, $log);
+            $this->resetNodeAliveSecret($user, $log, $state);
         }
         if ($action === 'no_nodes') {
             Cache::put('SUB_RULE_NODE_DENY_' . self::pullFrequencyTokenHash($user->token), [
@@ -799,7 +820,7 @@ class SubscriptionRuleService
 
     private function applyAiReviewAction($log, SubscriptionRule $rule, Request $request, User $user, $reason, $matchedValue = '')
     {
-        $decision = app(AiRiskService::class)->reviewSubscriptionRequest($request, $user, $rule, $reason, $matchedValue);
+        $decision = app(AiRiskService::class)->reviewSubscriptionRequest($request, $user, $rule, $reason, $matchedValue, $log?->id);
         $this->updateAiDecisionLog($log, $decision);
         if (($decision['decision'] ?? '') === 'pending') {
             return response('订阅安全审核暂未完成，请稍后更新订阅', 503, [
@@ -867,7 +888,8 @@ class SubscriptionRuleService
         return null;
     }
 
-    private function advanceNodeAliveState($ruleId, $userId, array $networkGroups, $now = null)
+    private function advanceNodeAliveState($ruleId, $userId, array $networkGroups, $now = null,
+        array $ips = [], string $generation = '', int $limit = 8)
     {
         $now = $now === null ? time() : (int)$now;
         $key = $this->nodeAliveStateKey($ruleId, $userId);
@@ -876,7 +898,7 @@ class SubscriptionRuleService
         if (!$overLimit && !Cache::has($key)) return null;
 
         try {
-            return Cache::lock($key . ':lock', 3)->block(1, function () use ($key, $now, $groups, $overLimit) {
+            return Cache::lock($key . ':lock', 3)->block(1, function () use ($key, $now, $groups, $overLimit, $ips, $generation, $limit) {
                 if (!$overLimit) {
                     Cache::forget($key);
                     return null;
@@ -894,8 +916,34 @@ class SubscriptionRuleService
                 asort($since, SORT_NUMERIC);
                 $started = array_values($since)[self::NODE_ALIVE_MIN_NETWORK_GROUPS - 1];
                 $stable = array_filter($since, static fn ($at) => $now - $at >= self::NODE_ALIVE_REQUIRED_SECONDS);
-                Cache::put($key, ['last_seen' => $now, 'since' => $since], self::NODE_ALIVE_MAX_GAP + 1);
+                // A changing pool of addresses can keep the group count high. Require
+                // the same addresses on every sample, within one credential generation.
+                $ipSince = $stableGroups = [];
+                $stableCount = 0;
+                $sameGeneration = $generation !== '' && ($state['generation'] ?? '') === $generation;
+                foreach ($ips as $ip) {
+                    $packed = inet_pton($ip);
+                    $id = hash('sha256', $generation . $packed);
+                    $first = $sameGeneration ? ($state['ip_since'][$id] ?? $now) : $now;
+                    $ipSince[$id] = $first;
+                    if ($now - $first >= self::NODE_RESET_SECONDS) {
+                        $stableCount++;
+                        // Collapse IPv6 subnets within one /48 for reset decisions only.
+                        $stableGroups[bin2hex(substr($packed, 0, strlen($packed) === 4 ? 2 : 6))] = true;
+                    }
+                }
+                $ready = $stableCount >= max(self::NODE_RESET_MIN_IPS, $limit + 1)
+                    && count($stableGroups) >= self::NODE_RESET_MIN_GROUPS;
+                $episode = $ready ? ($state['episode'] ?? bin2hex(random_bytes(8))) : null;
+                $next = ['last_seen' => $now, 'since' => $since, 'ip_since' => $ipSince,
+                    'generation' => $generation, 'episode' => $episode];
+                if (!Cache::put($key, $next, self::NODE_ALIVE_MAX_GAP + 1)) return null;
                 return [
+                    'episode' => $episode,
+                    'state_key' => $key,
+                    'reset_ready' => $ready,
+                    'stable_ips' => $stableCount,
+                    'reset_groups' => count($stableGroups),
                     'duration_seconds' => $now - $started,
                     'stable_network_groups' => array_keys($stable),
                     'stable_network_group_count' => count($stable),
@@ -909,7 +957,7 @@ class SubscriptionRuleService
 
     private function nodeAliveStateKey($ruleId, $userId)
     {
-        return 'SUB_RULE_NODE_ALIVE_V2_' . (int)$ruleId . '_' . (int)$userId . '_' . SubscriptionRule::policyRevision();
+        return 'SUB_RULE_NODE_ALIVE_V3_' . (int)$ruleId . '_' . (int)$userId . '_' . SubscriptionRule::policyRevision();
     }
 
     private function nodeAliveResetCooldownKey($userId)
@@ -942,8 +990,18 @@ class SubscriptionRuleService
         }
     }
 
-    private function resetNodeAliveSecret(User $user, ?SubscriptionRuleLog $log = null)
+    private function resetNodeAliveSecret(User $user, SubscriptionRuleLog $log, array $state)
     {
+        // The AI call may have overlapped recovery, a rule edit, or a manual rotation.
+        $stateKey = $this->nodeAliveStateKey($log->rule_id, $user->id);
+        $current = Cache::get($stateKey, []);
+        if ($stateKey !== $state['state_key'] || !$state['episode']
+            || ($current['episode'] ?? null) !== $state['episode']
+            || ($current['generation'] ?? '') !== $log->token_hash
+            || time() - ($current['last_seen'] ?? 0) > self::NODE_ALIVE_MAX_GAP) {
+            $log->recordResetResult('stale');
+            return false;
+        }
         $key = $this->nodeAliveResetCooldownKey($user->id);
         if (!$this->acquireNodeAliveResetCooldown($user->id)) {
             $log?->recordResetResult('cooldown');
@@ -951,7 +1009,15 @@ class SubscriptionRuleService
         }
 
         try {
-            if (!$this->resetAndRecord($user, $log)) {
+            $done = $user->getConnection()->transaction(function () use ($user, $log) {
+                $fresh = User::whereKey($user->id)->lockForUpdate()->first();
+                if (!$fresh || $fresh->token !== $user->token || $fresh->uuid !== $user->uuid) {
+                    $log->recordResetResult('stale');
+                    return false;
+                }
+                return $this->resetAndRecord($fresh, $log);
+            }, 3);
+            if (!$done) {
                 Cache::forget($key);
                 return false;
             }
@@ -978,13 +1044,16 @@ class SubscriptionRuleService
             $evidence = $this->buildNodeAliveEvidence($aliveData);
         }
         $samples = array_slice($evidence['network_groups'] ?? [], 0, 5);
+        $proof = sprintf('stable_ips_15m=%d reset_groups=%d episode=%s',
+            $state['stable_ips'] ?? 0, $state['reset_groups'] ?? 0, $state['episode'] ?? '-');
         return substr(sprintf(
-            'alive_ip=%d network_groups=%d stable_groups=%d duration_seconds=%d limit=%d action=%s node=%s%s sample_groups=%s',
+            'alive_ip=%d network_groups=%d stable_groups=%d duration_seconds=%d limit=%d %s action=%s node=%s%s sample_groups=%s',
             (int)$aliveIpCount,
             (int)($evidence['network_group_count'] ?? 0),
             (int)($state['stable_network_group_count'] ?? 0),
             (int)($state['duration_seconds'] ?? 0),
             (int)$limit,
+            $proof,
             (string)$action,
             $nodeType,
             $nodeId,

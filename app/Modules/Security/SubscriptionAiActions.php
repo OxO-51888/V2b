@@ -65,7 +65,7 @@ trait SubscriptionAiActions
         }
     }
 
-    public function reviewSubscriptionRequest(Request $request, User $user, SubscriptionRule $rule, $reason, $matchedValue = '')
+    public function reviewSubscriptionRequest(Request $request, User $user, SubscriptionRule $rule, $reason, $matchedValue = '', ?int $currentLogId = null)
     {
         $config = $this->openAiConfig((array)config('v2board', []));
         if (empty($config['ai_risk_enable'])) {
@@ -117,11 +117,11 @@ trait SubscriptionAiActions
                 return $this->decision('pending', 0, '安全审核繁忙，请稍后重试', false);
             }
 
-            $payload = $this->buildRealtimePayload($request, $user, $rule, $reason, $matchedValue);
+            $payload = $this->buildRealtimePayload($request, $user, $rule, $reason, $matchedValue, $currentLogId);
             $content = $this->callModel($config, [
                 [
                     'role' => 'system',
-                    'content' => 'You are a realtime subscription risk engine. Return compact JSON only: {"decision":"allow|block","risk_score":0-100,"reason":"short Chinese reason"}. decision must be exactly allow or block. Use 0-100 scale. The query flag is user-controlled and can be forged; never treat flag=clash, flag=shadowrocket, or similar as proof of a normal client. Trust request_context.known_proxy_user_agent and the actual User-Agent more than flag. Known proxy clients include Shadowrocket, Clash, Mihomo, Sing-box, V2RayN, V2RayNG, Surge, Loon, Stash, Quantumult, FlowZ, Hiddify, and Karing. If current_hit.rule_type is pull_frequency and request_context.known_proxy_user_agent is true, this is usually a proxy app refresh/retry; allow unless recent_same_user_hits show clear credential sharing, many unrelated IP ranges, scanner/client mismatch, or repeated hard blocks. If actual User-Agent is browser Chrome/Safari/Firefox/Edge or social/webview and request_context.known_proxy_user_agent is false, block when current_hit.rule_type is ua_browser, ua_social, or header_browser_context, even if flag claims a proxy client. If the actual User-Agent is curl, wget, httpie, PowerShell, python-requests, Go-http-client, Postman, browser Chrome/Safari/Firefox/Edge, Telegram/Wechat/QQ webview, scanner Censys/Shodan/zgrab/nmap, or empty, block when current_hit.rule_type confirms that evidence. If current_hit.rule_type is ua_cli_fetch and User-Agent is curl/wget/httpie/PowerShell, score 90-100 and block. If rule_type is ua_api_fetch and User-Agent is python-requests/Go-http-client/Postman/axios, score 90-100 and block. If rule_type is ua_scanner, score 95-100 and block. If rule_type is node_alive_ip_over_limit, this event comes from a trusted node backend report. request.reporter_user_agent and request.reporter_ip_range identify the reporting server, never the customer or customer app, and must not increase risk. The rule reaches AI only after at least five continuous minutes above the threshold with at least three stable broad network groups. Block with score 90-100 only when the aggregate evidence and recent_same_user_hits strongly indicate credential sharing or clearly non-household use. Mobile carrier address churn inside one broad network group, a small household, router, network switching, and normal multi-device use must be allowed. If rule_type is direct_ip_host or head_method_probe, evaluate the actual client, method and recent history together. An IP host or HEAD request alone is not proof of abusive probing. If evidence is weak or AI is unsure, allow with score below 80. For block decisions, the reason must describe why the subscription was refused; do not use suggestion or recommendation wording such as 建议. Never include full IPs, emails, tokens, or node data.'
+                    'content' => 'You are a realtime subscription risk engine. Return compact JSON only: {"decision":"allow|block","risk_score":0-100,"reason":"short Chinese reason"}. decision must be exactly allow or block. Use 0-100 scale. The query flag is user-controlled and can be forged; never treat flag=clash, flag=shadowrocket, or similar as proof of a normal client. Trust request_context.known_proxy_user_agent and the actual User-Agent more than flag. Known proxy clients include Shadowrocket, Clash, Mihomo, Sing-box, V2RayN, V2RayNG, Surge, Loon, Stash, Quantumult, FlowZ, Hiddify, and Karing. If current_hit.rule_type is pull_frequency and request_context.known_proxy_user_agent is true, this is usually a proxy app refresh/retry; allow unless recent_same_user_hits show clear credential sharing, many unrelated IP ranges, scanner/client mismatch, or repeated hard blocks. If actual User-Agent is browser Chrome/Safari/Firefox/Edge or social/webview and request_context.known_proxy_user_agent is false, block when current_hit.rule_type is ua_browser, ua_social, or header_browser_context, even if flag claims a proxy client. If the actual User-Agent is curl, wget, httpie, PowerShell, python-requests, Go-http-client, Postman, browser Chrome/Safari/Firefox/Edge, Telegram/Wechat/QQ webview, scanner Censys/Shodan/zgrab/nmap, or empty, block when current_hit.rule_type confirms that evidence. If current_hit.rule_type is ua_cli_fetch and User-Agent is curl/wget/httpie/PowerShell, score 90-100 and block. If rule_type is ua_api_fetch and User-Agent is python-requests/Go-http-client/Postman/axios, score 90-100 and block. If rule_type is ua_scanner, score 95-100 and block. If rule_type is node_alive_ip_over_limit, this event comes from a trusted node backend report. request.reporter_user_agent and request.reporter_ip_range identify the reporting server, never the customer or customer app, and must not increase risk. The panel has already required 15 minutes of stable IP observations across multiple broad networks. A network group is NOT a physical device or a person. The current report and the history are distinct; do not assume there were previous incidents. Require explicit evidence of non-household sharing for a block with score 95-100. High address counts alone are insufficient. Mobile carrier address churn inside one broad network group, a small household, router, network switching, and normal multi-device use must be allowed. If rule_type is direct_ip_host or head_method_probe, evaluate the actual client, method and recent history together. An IP host or HEAD request alone is not proof of abusive probing. If evidence is weak or AI is unsure, allow with score below 80. For block decisions, the reason must describe why the subscription was refused; do not use suggestion or recommendation wording such as 建议. Never include full IPs, emails, tokens, or node data.'
                 ],
                 [
                     'role' => 'user',
@@ -148,7 +148,7 @@ trait SubscriptionAiActions
     private function subscriptionReviewCacheKey(Request $request, User $user, SubscriptionRule $rule, $reason, $matchedValue, array $config): string
     {
         // A decision for one policy or request context cannot authorize another.
-        $prefix = 'AI_SUB_REVIEW_V5_';
+        $prefix = 'AI_SUB_REVIEW_V6_';
         return $prefix . hash('sha256', json_encode([
             SubscriptionRule::policyRevision(), $config['ai_risk_model'] ?? self::OPENAI_MODEL,
             $config['ai_risk_base_url'] ?? '', $config['ai_risk_api_key'] ?? '',
@@ -183,7 +183,9 @@ trait SubscriptionAiActions
 
     private function buildLogPayload($logs)
     {
-        $logs = $logs->reject(fn ($log) => $log->reason === SubscriptionRuleLog::NODE_EXIT_BYPASS);
+        $logs = $logs->reject(fn ($log) => in_array($log->reason, [
+            SubscriptionRuleLog::NODE_EXIT_BYPASS, SubscriptionRuleLog::NODE_OBSERVATION,
+        ], true));
         $rules = [];
         $ips = [];
         $uas = [];
@@ -231,16 +233,32 @@ trait SubscriptionAiActions
         ];
     }
 
-    private function buildRealtimePayload(Request $request, User $user, SubscriptionRule $rule, $reason, $matchedValue)
+    private function buildRealtimePayload(Request $request, User $user, SubscriptionRule $rule, $reason, $matchedValue, ?int $currentLogId = null)
     {
         $ua = (string)$request->header('User-Agent', '');
         $flag = (string)$request->input('flag', '');
         $isNodeAliveReport = $rule->type === 'node_alive_ip_over_limit';
+        $seen = [];
+        if ($isNodeAliveReport && preg_match('/\bepisode=([0-9a-f]{16})\b/', $matchedValue, $current)) {
+            $seen[$current[1]] = true;
+        }
+        $generation = hash('sha256', (string)$user->token);
         $history = SubscriptionRuleLog::where('user_id', $user->id)
             ->forRiskAnalysis()
+            // The caller records the hit before asking for a decision. A timestamp
+            // cannot separate concurrent requests made in the same second.
+            ->when($currentLogId !== null, fn ($q) => $q->where('id', '<', $currentLogId))
             ->orderBy('id', 'DESC')
             ->limit(12)
             ->get()
+            ->filter(function ($log) use (&$seen, $generation) {
+                if ($log->rule_type !== 'node_alive_ip_over_limit') return true;
+                if ($log->token_hash !== $generation ||
+                    !preg_match('/\bepisode=([0-9a-f]{16})\b/', (string)$log->matched_value, $m)
+                    || isset($seen[$m[1]])) return false;
+                $seen[$m[1]] = true;
+                return true;
+            })
             ->map(function ($log) {
                 $isNodeAliveReport = $log->rule_type === 'node_alive_ip_over_limit';
                 return [
@@ -262,7 +280,8 @@ trait SubscriptionAiActions
                 'rule_name' => $rule->name,
                 'rule_type' => $rule->type,
                 'reason' => $reason,
-                'matched_value' => $this->trimText((string)$matchedValue, 120),
+                'matched_value' => $isNodeAliveReport ? explode(' episode=', (string)$matchedValue, 2)[0]
+                    : $this->trimText((string)$matchedValue, 120),
                 'rule_threshold' => $rule->condition_value
             ],
             'request' => [
@@ -301,7 +320,7 @@ trait SubscriptionAiActions
     {
         $blockScore = max(50, min((int)($config['ai_risk_block_score'] ?? 80), 100));
         if ($rule->type === 'node_alive_ip_over_limit') {
-            return max(90, $blockScore);
+            return max(SubscriptionRuleService::NODE_RESET_AI_SCORE, $blockScore);
         }
         return $blockScore;
     }

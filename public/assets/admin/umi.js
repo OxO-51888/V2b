@@ -115784,9 +115784,10 @@
         const endpoint = suffix => "/" + window.settings.secure_path + "/rule/" + suffix;
         function description(r, score) {
             if (r.type === online) {
+                const proof = "同一批 IP 持续超限 15 分钟，至少 " + Math.max(12, Number(r.condition_value || 8) + 1) + " 个 IP、6 组网络，否则仅记录。";
                 const effect = {ai_review:score === null ? "AI 审查未启用" : score === undefined ? "等待审查配置" :
-                        "AI 判定拦截且风险分达到 " + Math.max(90, Math.min(100, Number(score))) + " 才重置，24 小时内不重复重置",
-                    reset_subscribe:"触发后重置，24 小时内不重复重置", no_nodes:"暂停下发 10 分钟", audit:"只记录，不影响订阅"};
+                        proof + "AI 明确拦截且至少 " + Math.max(95, Math.min(100, Number(score))) + " 分才重置，24 小时内不重复重置",
+                    reset_subscribe:proof + "达到条件才重置，24 小时内不重复重置", no_nodes:"暂停下发 10 分钟", audit:"只记录，不影响订阅"};
                 return "连续超限满 5 分钟，且至少 3 组网络持续在线。" + effect[r.action];
             }
             if (r.type === "pull_frequency" && r.action === "no_nodes") return "首次限流 5 分钟，持续高频请求最长可限流 24 小时";
@@ -115807,7 +115808,8 @@
                 return ({"exit:generated":"已生成响应","exit:no_nodes":"无可用节点","exit:empty":"响应为空",
                     "exit:probe":"仅检查"})[result] || "下发结果未知";
             }
-            if (row.reset_result) return {ok:"已重置凭据", failed:"重置失败", cooldown:"冷却期未重置"}[row.reset_result] || "重置未确认";
+            if (row.reason === "node_alive_observation") return "证据不足，仅记录";
+            if (row.reset_result) return {ok:"已重置凭据", failed:"重置失败", cooldown:"冷却期未重置", stale:"状态已变，未重置"}[row.reset_result] || "重置未确认";
             if (row.action === "reset_subscribe" || (row.rule_type === online && row.ai_decision === "block")) return "重置未确认";
             if (row.ai_decision === "pending") return "待审查";
             if (row.ai_decision === "block") return "审查拦截";

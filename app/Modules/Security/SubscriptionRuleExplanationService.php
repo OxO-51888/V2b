@@ -46,7 +46,15 @@ class SubscriptionRuleExplanationService
             ? ['status' => 'recorded', 'text' => 'IP 检查豁免', 'severity' => 'info']
             : $this->normalizeAction((string)$log->action, (string)$log->ai_decision);
         $copy = $this->copyFor($log, $ruleType, (string)$log->reason, (string)$log->matched_value);
-        if (!$exit && $log->ai_decision === 'pending') {
+        if ($log->reason === SubscriptionRuleLog::NODE_OBSERVATION ||
+            ($ruleType === 'node_alive_ip_over_limit' && in_array($log->reset_result, ['stale', 'cooldown'], true))) {
+            $action = ['status' => 'recorded', 'text' => '仅记录', 'severity' => 'info'];
+            $copy = [
+                'title' => '在线 IP 数量超过阈值',
+                'summary' => '同一台设备可能使用多个网络地址。本次仅记录，没有重置订阅。',
+                'advice' => '正常使用即可，无需重新导入订阅。',
+            ];
+        } elseif (!$exit && $log->ai_decision === 'pending') {
             $copy = [
                 'title' => '安全审核暂未完成',
                 'summary' => '本次尚未取得审核结论，不代表账号被判定违规。',
@@ -242,6 +250,13 @@ class SubscriptionRuleExplanationService
                 ];
 
             case 'node_alive_ip_over_limit':
+                if ($log->ai_decision === 'allow' || $log->action === 'audit') {
+                    return [
+                        'title' => '在线 IP 数量较多',
+                        'summary' => '本次检查没有更改订阅。',
+                        'advice' => '无需重置订阅。',
+                    ];
+                }
                 return [
                     'title' => '同账号在线设备有点多',
                     'summary' => '同一个账号在节点上出现了过多在线 IP，可能是订阅或节点信息被分享出去了。',

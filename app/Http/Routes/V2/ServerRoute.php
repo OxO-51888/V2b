@@ -16,6 +16,7 @@ class ServerRoute
             $router->post('traffic', [Hy2Controller::class, 'traffic']);
             $router->get('alive', [Hy2Controller::class, 'alive']);
             $router->post('alive', [Hy2Controller::class, 'reportAlive']);
+            $router->post('slots', [Hy2Controller::class, 'claimSlot']);
         });
     }
 }

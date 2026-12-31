@@ -22,6 +22,68 @@ class Hy2Online
         return 'hy2:reset:' . DB::connection()->getDatabaseName() . ':' . $uid . ':' . $generation;
     }
 
+    private function ticketKey(int $node): string
+    {
+        return 'hy2:slots:' . DB::connection()->getDatabaseName() . ':' . $node;
+    }
+
+    // A one-use fence prevents a timed-out full report from undoing a later grant.
+    public function ticket(int $node): string
+    {
+        $ticket = bin2hex(random_bytes(16));
+        if (!Cache::put($this->ticketKey($node), $ticket, 60)) abort(503, 'Slot fence unavailable');
+        return $ticket;
+    }
+
+    private static function normalizeIp($ip): string
+    {
+        if (!is_string($ip) || !filter_var($ip, FILTER_VALIDATE_IP)) {
+            throw new HttpException(422, 'Invalid online IP');
+        }
+        $packed = inet_pton($ip);
+        if (str_starts_with($packed, str_repeat("\0", 10) . "\xff\xff")) $packed = substr($packed, 12);
+        return inet_ntop($packed);
+    }
+
+    public function claim(int $node, array $groups, array $data): bool
+    {
+        $uid = $data['uid'] ?? null;
+        $generation = $data['generation'] ?? null;
+        if (count($data) !== 3 || !is_int($uid) || $uid < 1 || $uid > 4294967295
+            || !is_string($generation) || !preg_match('/\A[a-f0-9]{64}\z/', $generation)) {
+            throw new HttpException(422, 'Invalid slot request');
+        }
+        $ip = self::normalizeIp($data['ip'] ?? null);
+        return DB::transaction(function () use ($node, $groups, $uid, $generation, $ip) {
+            // Same order as snapshot replacement. The user lock arbitrates the last
+            // free address across nodes, including when there are no online rows yet.
+            DB::table('v2_server_v2node')->where('id', $node)->lockForUpdate()->first(['id']);
+            $user = DB::table('v2_user')->where('id', $uid)->whereIn('group_id', $groups)
+                ->where('banned', 0)->whereRaw('u + d < transfer_enable')->lockForUpdate()
+                ->first(['uuid', 'device_limit', 'expired_at']);
+            $now = now()->timestamp;
+            if (!$user || ($user->expired_at !== null && $user->expired_at < $now)
+                || !hash_equals(hash('sha256', $user->uuid), $generation)) return false;
+            $all = $local = [];
+            $rows = DB::table('v2_hy2_online')->where('user_id', $uid)->where('expires_at', '>=', $now)
+                ->lockForUpdate()->get(['node_id', 'ips']);
+            foreach ($rows as $row) {
+                $ips = array_fill_keys(json_decode($row->ips, true, 4, JSON_THROW_ON_ERROR), true);
+                $all += $ips;
+                if ((int)$row->node_id === $node) $local = $ips;
+            }
+            if (!isset($all[$ip]) && $user->device_limit > 0 && count($all) >= $user->device_limit) return false;
+            $local[$ip] = true;
+            if (count($local) > 256) return false;
+            Cache::forget($this->ticketKey($node));
+            DB::table('v2_hy2_online')->updateOrInsert(['node_id' => $node, 'user_id' => $uid], [
+                'ips' => json_encode(array_keys($local)), 'observed_at' => $now,
+                'expires_at' => $now + max(60, self::interval('server_push_interval') * 2 + 15),
+            ]);
+            return true;
+        }, 3);
+    }
+
     public static function resetCredentials(User $user): bool
     {
         return DB::transaction(function () use ($user) {
@@ -94,19 +156,23 @@ class Hy2Online
             $generations[$uid] = $generation;
             $normalized = [];
             foreach ($ips as $ip) {
-                if (!is_string($ip) || !filter_var($ip, FILTER_VALIDATE_IP)) throw new HttpException(422, 'Invalid online IP');
-                $packed = inet_pton($ip);
-                if (str_starts_with($packed, str_repeat("\0", 10) . "\xff\xff")) $packed = substr($packed, 12);
-                $ip = inet_ntop($packed);
-                $normalized[$ip] = true;
+                $normalized[self::normalizeIp($ip)] = true;
             }
             if (!$normalized) continue;
             $reports[$uid] = ['node_id' => $node, 'user_id' => $uid,
                 'ips' => json_encode(array_keys($normalized)), 'observed_at'=>$observed, 'expires_at' => $observed + $ttl];
         }
-        [$rows, $count] = DB::transaction(function () use ($node, $reports, $generations, $observed) {
+        $ticket = $request->header('X-Hy2-Slot-Ticket');
+        [$rows, $count] = DB::transaction(function () use ($node, $reports, $generations, $observed, $ticket) {
             // Serialize full replacement for one node; different nodes never overwrite each other.
             DB::table('v2_server_v2node')->where('id', $node)->lockForUpdate()->first();
+            if ($ticket !== null) {
+                if (!preg_match('/\A[a-f0-9]{32}\z/', $ticket)
+                    || !hash_equals((string)Cache::get($this->ticketKey($node)), $ticket)) {
+                    throw new HttpException(409, 'Expired slot ticket');
+                }
+                Cache::forget($this->ticketKey($node));
+            }
             $stale = $this->staleReports($generations);
             $rows = array_diff_key($reports, array_flip($stale));
             // A late old-generation entry must not erase a fresh connection for this user.
